@@ -35,6 +35,7 @@
 | 13 | Sledování UPS serveru | [x] |
 | 14 | Stav agenta jen na hostu serveru | [x] |
 | 15 | Sledování trendových dat | [x] |
+| 16 | UPS ze `status.json` IPP 2.0 | [x] |
 
 
 ### Etapa 1 – Kostra balíčku a konfigurace
@@ -527,3 +528,30 @@ na serveru neověří, že čerstvě zapisovaný signál má malé stáří. Tes
 **Ověření na serverech (verze 0.5.1, 2026-10-02):** balíček je nasazený, agent loguje
 `vms.trend_age` a trigger Chyba trendových dat se ozývá. Ruční krok 16 tím prošel, takže
 UC8-R3, UC8-R5, UC3-R4 a UC5-R4 jsou Hotovo a etapa 15 je dokončená.
+
+### Etapa 16 – UPS ze `status.json` IPP 2.0
+**Účel:** Číst nabití UPS ze souboru `status.json` IPP 2.0, když `server.ups.url` není webová adresa; čtení z webu IPP 1.x zůstává.
+**Řeší:** UC7-R8, UC7-R9, UC7-R10
+**Kroky:**
+1. Přidat do `ups.py` třídu `IppStatusFile` s metodou `charge()` a stejnými výjimkami jako `IppClient` (`IppError`, `CommunicationLost`); čas měření předávat zvenku kvůli testům.
+2. Číst soubor jako UTF-8 JSON; při neplatném JSON ho přečíst ještě jednou, až pak hlásit chybu.
+3. Kontrolovat číselné `time` (ms od epochy) a stáří nejvýš 300 s proti času měření.
+4. Brát jako UPS zařízení v `devices` s aspoň jedním klíčem `UPS.*`; `System.CommunicationLost` = 1 jako `CommunicationLost`; vrátit nejnižší `UPS.PowerSummary.RemainingCapacity`, chybějící nebo nečíselné jako chybu.
+5. Uvádět v textu každé chyby cestu k souboru.
+6. Přidat do `ups.py` funkci, která podle `url` (`http://`/`https://` bez ohledu na velikost písmen) vrátí `IppClient`, jinak `IppStatusFile`; použít ji v `agent.py` místo přímého `IppClient`.
+7. Kontrolu ASCII hesla v `Config.validate()` dělat jen pro webovou adresu.
+8. Uložit do `tests/data/ipp/status.json` ukázku z IPP 2.0 se smyšlenou IP adresou a sériovým číslem.
+9. Napsat testy `IppStatusFile`: nabití z ukázky, nejnižší přes dvě UPS, zařízení bez `UPS.*` se nepočítá, každá chyba z UC7-R9 včetně stáří těsně pod a nad 5 minut, neplatný JSON napoprvé a platný napodruhé projde, cesta v textu chyby, obnovení po opravě souboru.
+10. Napsat testy výběru zdroje podle `url` a konfigurace: cesta s prázdným a ne-ASCII heslem je platná, webová adresa s ne-ASCII heslem dál neplatná; test agenta, že chyba souboru se hlásí na hostu serveru jako u IPP.
+11. Doplnit `NAVOD-zabbix.md` o nastavení pro IPP 2.0 (cesta, výchozí umístění, zdvojená zpětná lomítka), `CHYBY-agenta.md` o chyby UC7-R9 a `NAVRH-zabbixvms.md` o druhý zdroj v `ups.py`.
+12. Zvýšit verzi balíčku na 0.6.0 a sestavit ho podle `CLAUDE.md`.
+13. Ručně ověřit na serveru s IPP 2.0: `ups.charge` v Zabbixu se shoduje s `RemainingCapacity` v `status.json` a po zastavení služby IPP se do 5 minut ohlásí chyba stáří souboru.
+
+**Stav:** kroky 1 až 12 jsou hotové, testy prošly (533, 15 přeskočených databázových testů
+bez hesla k testovací databázi), balíček 0.6.0 je sestavený a v `offline` je jediný wheel.
+UC7-R9 a UC7-R10 jsou Hotovo. UC7-R8 čeká na ruční krok 13 na serveru s IPP 2.0. Ukázka
+`status.json` ze serveru se přečetla se 100 %.
+
+**Ověření na serveru (verze 0.6.0, 2026-12-14):** na serveru s IPP 2.0 agent čte
+`status.json` a vše funguje. Ruční krok 13 tím prošel, UC7-R8 je Hotovo a etapa 16 je
+dokončená.

@@ -156,7 +156,7 @@ patří k prefixu, když se jmenuje `<prefix>_<datum>`, u VMS s datem `yyyymmddH
 | --- | --- |
 | EDU TG11 | `["btt_tg11", "tg11_out"]` |
 | EDU TG31 | `["btt_tg31", "tvms_tg31"]` |
-| ETE TG1 | `["btt_tg1"]` |
+| ETE TG1 | `["btt_tg1a", "btt_tg1b", "btt_tg1c"]` |
 | ETE TG2 | `["btt_tg2a", "btt_tg2b", "btt_tg2c"]` |
 
 Turbína bez surových dat má seznam prázdný a hlásí u obou metrik nulu. Změna seznamu se
@@ -196,8 +196,8 @@ V Zabbixu se nic nenastavuje, signály se nastavují v konfiguraci agenta:
 "trend_signals": [-4058, -4060, -4071, -4072, -4075, -4083]
 ```
 
-Signály jednotlivých turbín podle stavu k 2026-10-01. U každé turbíny jsou tři signály: VMS,
-TVMS a TEMP (u ETE jen VMS), a tabulka trendových dat se nastavuje podle serveru, na kterém
+Signály jednotlivých turbín podle stavu k 2026-12-14. U každé turbíny jsou tři signály: VMS,
+TVMS a TEMP (u ETE VMS A, VMS B a VMS C), a tabulka trendových dat se nastavuje podle serveru, na kterém
 agent běží. Čísla v `trend_signals` jsou `SigID`, signály ve sloupci vedle nich jsou ve stejném pořadí.
 
 | Server | `trend_table` | Turbína | `trend_signals` | Signály v tomto pořadí |
@@ -210,7 +210,7 @@ agent běží. Čísla v `trend_signals` jsou `SigID`, signály ve sloupci vedle
 | EDU RB3 | `dukovany_local` | TG32 | `[-29016, -29024, -29026]` | VMS, TVMS, TEMP |
 | EDU RB4 | `dukovany_local` | TG41 | `[-30016, -30024, -30026]` | VMS, TVMS, TEMP |
 | EDU RB4 | `dukovany_local` | TG42 | `[-31016, -31024, -31026]` | VMS, TVMS, TEMP |
-| ETE TG1 | `tg1_local` | TG1 | `[-34002]` | VMS |
+| ETE TG1 | `tg1_local` | TG1 | `[203888, 203907, 203926]` | VMS A, VMS B, VMS C |
 | ETE TG2 | `tg2_local` | TG2 | `[202795, 202814, 202833]` | VMS A, VMS B, VMS C |
 
 Kontrolují se všechny signály ze seznamu a odesílá se stáří nejstaršího z nich. Turbína
@@ -273,6 +273,20 @@ V `C:\ProgramData\LogicElements\ZabbixVms\config.json` vyplňte skupinu `server`
   Heslo smí obsahovat jen znaky ASCII, tedy bez diakritiky. Jiné heslo IPP od agenta
   nepřijme a agent je proto odmítne už při startu.
 
+**IPP 2.0** webové rozhraní nemá. Stav UPS zapisuje každých 30 sekund do souboru
+`status.json` ve své složce `data` a agent ho čte odtud. Do `url` se místo adresy zadá
+cesta k tomuto souboru. Cokoli, co nezačíná `http://` ani `https://`, agent bere jako cestu.
+Ve výchozí instalaci IPP 2.0 je to:
+
+```json
+"url": "C:\\Program Files\\Eaton\\Intelligent Power Protector\\data\\status.json",
+```
+
+V JSON se každé zpětné lomítko píše dvakrát, jinak agent konfiguraci nenačte. Jde napsat
+i obyčejná lomítka (`C:/Program Files/...`). `login` a `password` se při čtení souboru
+nepoužívají a mohou zůstat jakékoli. Soubor starší než 5 minut agent hlásí jako chybu,
+protože ho IPP přestal zapisovat a nabití v něm už neplatí.
+
 Při aktualizaci ze starší verze doplní instalační skript (nebo příkaz
 `zabbixvms-service complete-config`) skupinu `server` s `"enabled": false` a s `host`
 složeným z `location` a `_server`, například `Praha_server`; totéž dostane skupina
@@ -302,8 +316,8 @@ Nabití rovné mezi problém ještě nehlásí. Jinou mez nastavíte u hostu ser
 **Macros → Inherited and host macros** volbou **Change**, stejně jako mez otáček
 v kapitole 4.
 
-Když agent nabití z IPP nezjistí, například protože IPP neběží, odmítne přihlášení nebo
-ztratil spojení s UPS, nabití v tom cyklu neposílá a hlásí chybu agenta. Co jednotlivé
+Když agent nabití z IPP nezjistí, například protože IPP neběží, odmítne přihlášení,
+přestal zapisovat `status.json` nebo ztratil spojení s UPS, nabití v tom cyklu neposílá a hlásí chybu agenta. Co jednotlivé
 texty znamenají, popisuje [přehled chyb agenta](CHYBY-agenta.md).
 
 ## 8. Částečný monitoring Windows stroje

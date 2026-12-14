@@ -1,0 +1,32 @@
+{
+  "devices": {
+    "1E00000001": {
+      "System.CommunicationLost": 0,
+      "System.Name": "Eaton 9PX 1000i RT 2U",
+      "System.HostName": "192.0.2.10",
+      "System.IPAddress": "192.0.2.10",
+      "UPS.PowerSummary.iProduct": "Eaton 9PX",
+      "UPS.PowerSummary.iModel": "1000i RT 2U",
+      "UPS.PowerSummary.iSerialNumber": "GA00T00000",
+      "UPS.PowerSummary.PresentStatus.ACPresent": 1,
+      "UPS.PowerSummary.PresentStatus.Charging": 0,
+      "UPS.PowerSummary.PresentStatus.Discharging": 0,
+      "UPS.PowerSummary.PresentStatus.Good": 1,
+      "UPS.PowerSummary.PresentStatus.BelowRemainingCapacityLimit": 0,
+      "UPS.PowerSummary.PresentStatus.InternalFailure": 0,
+      "UPS.PowerSummary.PresentStatus.NeedReplacement": 0,
+      "UPS.PowerSummary.PresentStatus.Overload": 0,
+      "UPS.PowerSummary.PercentLoad": 39,
+      "UPS.PowerSummary.RemainingCapacity": 100,
+      "UPS.PowerSummary.RunTimeToEmpty": 1569,
+      "UPS.PowerSummary.DelayBeforeShutdown": -1,
+      "UPS.OutletSystem.Outlet[2].PresentStatus.SwitchOnOff": 1,
+      "UPS.OutletSystem.Outlet[3].PresentStatus.SwitchOnOff": 1
+    }
+  },
+  "alarms": {
+    "@1796638468300": "1796638468312|4|1E00000001|System.CommunicationLost/1",
+    "@1797260372200": "1797260372214|1|1E00000001|System.CommunicationLost/0"
+  },
+  "time": 1797262247190
+}

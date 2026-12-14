@@ -25,7 +25,7 @@ src/zabbixvms/
     metrics.py           Metric, ValueType, METRICS, Trigger, TRIGGERS – katalogy turbín
                          a SERVER_METRICS, SERVER_TRIGGERS, SERVER_MACROS – katalogy serveru
     collector.py         Collector – čte BVMS a počítá hodnoty metrik
-    ups.py               IppClient – čte nabití UPS z Eaton IPP
+    ups.py               IppClient, IppStatusFile – čte nabití UPS z Eaton IPP
     sender.py            TrapperSender – odesílá hodnoty do Zabbixu
     agent.py             Agent – cyklus sběr → odeslání → prodleva
     service.py           ZabbixVmsService – služba Windows a její registrace
@@ -45,7 +45,7 @@ src/zabbixvms/
 | `log.py` | logovací soubor vedle konfigurace, rotace, souběžný zápis služby i tray aplikace, zápis do Event Logu | UC5-R1, UC5-R2 |
 | `metrics.py` | definice metrik: klíč, název, typ hodnoty, jednotka, popis; definice triggerů: název, klíč metriky, podmínka, priorita; zvlášť pro hosty turbín a pro host serveru | UC3-R1, UC3-R2, UC5-R4, UC7-R5 |
 | `collector.py` | čtení řádku informační tabulky, počtů řádků bufferů, tabulek surových dat a okna trendových dat, výpočet hodnot | UC4-R1 až UC4-R5, UC4-R7, UC4-R8, UC6-R2 až UC6-R5, UC8-R3, UC8-R4 |
-| `ups.py` | přihlášení k Eaton IPP, držení session, nejnižší nabití přes UPS, chyby čtení | UC7-R2, UC7-R3 |
+| `ups.py` | přihlášení k Eaton IPP 1.x, držení session, čtení `status.json` IPP 2.0, nejnižší nabití přes UPS, chyby čtení | UC7-R2, UC7-R3, UC7-R8, UC7-R9 |
 | `sender.py` | odeslání hodnot trapperem pod hostem `<location>_<turbína>` nebo pod hostem serveru, kontrola odmítnutých hodnot | UC2-R2, UC2-R5, UC7-R2 |
 | `agent.py` | cyklus přes turbíny a server, jeden společný stav agenta odesílaný na host serveru, prodleva mezi cykly, pokračování po chybě cyklu | UC1-R4, UC4-R6, UC5-R3, UC7-R3, UC7-R4 |
 | `service.py` | registrace a odregistrace služby, automatický start, oprávnění k ovládání, příkaz `complete-config` pro aktualizaci | UC1-R2, UC1-R3, UC1-R7, UC2-R10 |
@@ -211,6 +211,21 @@ o těchto 10 sekund.
 Testy běží proti falešnému IPP. Odpovědi datových služeb jsou ty, které IPP 1.73 poslal
 prohlížeči, uložené v `tests/data/ipp`. Odpovědi přihlášení zaznamenané nejsou, jejich tvar
 vychází z toho, co z nich čte `user_settings.js`.
+
+### IPP 2.0 se čte ze `status.json`
+
+IPP 2.0 webové rozhraní nemá. Stav svých zařízení zapisuje každých 30 sekund do
+`data\status.json` ve své instalaci, se stejnými klíči jako `loadNodeData` IPP 1.x. Zdroj se
+volí podle `server.ups.url`: adresa `http://` nebo `https://` znamená `IppClient`, cokoli
+jiného je cesta k souboru a čte ho `IppStatusFile`. Rozhoduje `ups_reader()` v `ups.py`.
+Obě verze IPP na serverech zůstávají vedle sebe, proto agent umí obě.
+
+Soubor se čte v každém cyklu znovu. Klíč `time` je čas zápisu v milisekundách od 1970 UTC.
+Soubor starší než 5 minut je chyba, protože IPP, který přestal běžet, nechá na disku poslední
+nabití a bez té kontroly by se dál hlásilo jako aktuální. Za UPS se považuje zařízení
+v `devices`, které má klíč začínající `UPS.`, protože tagy jako u IPP 1.x soubor nemá.
+Nečitelný JSON se po půl sekundě čte ještě jednou, protože čtení se může potkat se zápisem
+IPP. Chybějící soubor se znovu nečte.
 
 ### Turbíny a server jsou dvě nezávislé části cyklu
 

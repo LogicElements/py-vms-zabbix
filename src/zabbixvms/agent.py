@@ -20,7 +20,7 @@ from zabbixvms.collector import Collector
 from zabbixvms.config import DEFAULT_PERIOD, Config
 from zabbixvms.log import log
 from zabbixvms.sender import TrapperSender, ZabbixUnreachable
-from zabbixvms.ups import IppClient
+from zabbixvms.ups import IppClient, IppStatusFile, ups_reader
 
 # Delay between the end of one measurement cycle and the start of the next; it comes
 # from the configuration, this is what an agent without one would wait.
@@ -52,7 +52,7 @@ class Agent:
 
     def __init__(self, config: Config, collector: Collector | None = None,
                  sender: TrapperSender | None = None, sleep=time.sleep,
-                 ups: IppClient | None = None) -> None:
+                 ups: IppClient | IppStatusFile | None = None) -> None:
         self._config = config
         self._collector = collector if collector is not None else Collector(config.database)
         self._sender = sender if sender is not None else TrapperSender(config.zabbix)
@@ -64,7 +64,7 @@ class Agent:
         # Reads the UPS of the server; None while the configuration does not watch it.
         self.ups = None
         if config.server.ups.enabled:
-            self.ups = ups if ups is not None else IppClient(config.server.ups)
+            self.ups = ups if ups is not None else ups_reader(config.server.ups)
         # Error of the last cycle, or None when the last cycle went through.
         self.last_error: Exception | None = None
         # Cycles in a row whose values did not reach Zabbix; zero once one gets there.

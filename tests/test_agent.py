@@ -23,7 +23,7 @@ from zabbixvms.agent import (
 )
 from zabbixvms.config import Config, ServerConfig, Turbine, UpsConfig, ZabbixConfig
 from zabbixvms.sender import SenderError, ZabbixUnreachable
-from zabbixvms.ups import IppClient, IppError
+from zabbixvms.ups import IppClient, IppError, IppStatusFile
 
 
 class FakeCollector:
@@ -805,3 +805,29 @@ def test_the_agent_leaves_ipp_alone_when_the_ups_is_not_watched():
     agent = Agent(config, collector=FakeCollector(), sender=FakeSender())
 
     assert agent.ups is None
+
+
+def test_the_agent_reads_the_file_of_ipp_2_when_the_url_is_a_path(tmp_path):
+    """UC7-R8: a path in server.ups.url makes the agent read status.json of IPP 2.0."""
+    server = ServerConfig(host="Praha_server",
+                          ups=UpsConfig(enabled=True, url=str(tmp_path / "status.json")))
+    config = Config(zabbix=ZabbixConfig(location="Praha"),
+                    turbines=[Turbine(name="TG1", system_id=11)], server=server)
+
+    agent = Agent(config, collector=FakeCollector(), sender=FakeSender())
+
+    assert isinstance(agent.ups, IppStatusFile)
+
+
+def test_a_missing_file_of_ipp_2_is_an_error_on_the_server_host(tmp_path):
+    """UC7-R9: reported like an error of IPP 1.x, with the path in the text."""
+    path = tmp_path / "status.json"
+    server = ServerConfig(host="Praha_server", ups=UpsConfig(enabled=True, url=str(path)))
+    sender = FakeSender()
+    agent, _ = make_agent(sender=sender, server=server, cycles=1)
+
+    agent.run()
+
+    assert sender.server_sent == []
+    assert sender.server_states[0][1][STATUS_KEY] == ERROR
+    assert str(path) in sender.server_states[0][1][ERROR_KEY]

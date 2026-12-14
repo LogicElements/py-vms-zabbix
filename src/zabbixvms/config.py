@@ -165,11 +165,18 @@ class UpsConfig:
     def __init__(self, enabled: bool = False, url: str = DEFAULT_IPP_URL,
                  login: str = "admin", password: str = "") -> None:
         self.enabled = enabled
-        # Address of the web interface of IPP, without the path of its services.
+        # Address of the web interface of IPP 1.x, without the path of its services, or
+        # the path of status.json IPP 2.0 writes, which has no web interface.
         self.url = url
+        # Login and password serve the web interface only.
         self.login = login
         # Stored in plain text, like the password of the database.
         self.password = password
+
+    def reads_web(self) -> bool:
+        """True for the web interface of IPP 1.x, False for the file of IPP 2.0."""
+        return isinstance(self.url, str) and self.url.strip().lower().startswith(
+            ("http://", "https://"))
 
 
 class ServerConfig:
@@ -182,8 +189,8 @@ class ServerConfig:
 
     def validate(self) -> None:
         """Raise ConfigError when there is no host of the server to report the state of
-        the agent to, or when the UPS is watched with a password IPP's login cannot
-        take."""
+        the agent to, or when the UPS is watched without a source or with a password
+        the login of IPP's web interface cannot take."""
         # The host of the server carries the state of the agent, watched UPS or not.
         if not isinstance(self.host, str) or not self.host.strip():
             raise ConfigError("server.host is empty, the state of the agent is sent "
@@ -194,6 +201,11 @@ class ServerConfig:
             raise ConfigError(f"server.ups.enabled is {self.ups.enabled!r}, "
                               f"true or false is expected")
         if not self.ups.enabled:
+            return
+        if not isinstance(self.ups.url, str) or not self.ups.url.strip():
+            raise ConfigError("server.ups.url is empty, the address of IPP or the path "
+                              "of its status.json is expected")
+        if not self.ups.reads_web():
             return
         # IPP hashes the password with its own SHA1 in JavaScript, which reads the
         # characters of the text instead of its bytes; only for ASCII does that agree

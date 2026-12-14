@@ -50,6 +50,9 @@
 | UC7-R5 | Samostatná šablona pro host serveru | Hotovo | tests/test_template.py |
 | UC7-R6 | Chyba napájení při nabití pod mezí `{$VMS.UPS.CHARGE.MIN}` | Hotovo | tests/test_triggers.py, tests/test_template.py |
 | UC7-R7 | Dokumentace nasazení hostu serveru, sledování UPS a jeho chyb | Hotovo | N/A |
+| UC7-R8 | Nabití z `status.json` IPP 2.0, když `url` není webová adresa | Hotovo | tests/test_ups_status.py, tests/test_config.py, tests/test_agent.py |
+| UC7-R9 | Chybějící, nečitelný nebo přes 5 minut starý `status.json` jako chyba | Hotovo | tests/test_ups_status.py, tests/test_agent.py |
+| UC7-R10 | Dokumentace sledování UPS z `status.json` IPP 2.0 | Hotovo | N/A |
 | UC8-R1 | Tabulka trendových dat, okno čtení a posun času v konfiguraci databáze, výchozí `dukovany_local` | Hotovo | tests/test_config.py, tests/test_collector.py |
 | UC8-R2 | Pole signálů v konfiguraci každé turbíny | Hotovo | tests/test_config.py |
 | UC8-R3 | Stáří signálu z posledního záznamu v okně nejnovějších řádků tabulky | Hotovo | tests/test_collector.py, tests/test_collector_db.py |
@@ -521,7 +524,9 @@ z baterie UPS a hrozí jeho vypnutí. Spouštěčem je každý cyklus měření.
 Servery napájí UPS Eaton, kterou spravuje Eaton Intelligent Power Protector (IPP). UPS je
 k IPP připojená přes USB nebo po síti; IPP obě připojení vystavuje stejně ve svém webovém
 rozhraní na serveru. Agent se k tomuto rozhraní přihlásí stejně jako prohlížeč, přečte
-nabití baterie a odešle ho na host serveru. Host serveru nese metriky společné celému
+nabití baterie a odešle ho na host serveru. IPP 2.0 webové rozhraní nemá; stav UPS zapisuje
+každých 30 sekund do souboru `status.json` ve své složce `data` a agent ho čte odtud. Na
+serverech zůstávají obě verze IPP vedle sebe, proto agent umí oba zdroje. Host serveru nese metriky společné celému
 serveru, ne jedné turbíně; UPS je první z nich a další mohou přibýt vedle ní. Nese také stav
 agenta (UC5-R3), a proto existuje na každé instalaci, i když se UPS nesleduje.
 
@@ -536,6 +541,7 @@ Sada metrik odesílaných na host serveru:
 | Klíč metriky | Zdroj | Pole zdroje | Výpočet |
 | --- | --- | --- | --- |
 | `ups.charge` | IPP, `data_srv.js?action=loadNodeData` | `UPS.PowerSummary.RemainingCapacity` | nejnižší hodnota přes uzly UPS v IPP |
+| `ups.charge` | IPP 2.0, `status.json` | `devices.<id>.UPS.PowerSummary.RemainingCapacity` | nejnižší hodnota přes UPS v `devices` |
 
 Sada triggerů šablony serveru:
 
@@ -609,6 +615,30 @@ Makra šablony serveru:
 - Návod říká, že host serveru je povinný i bez sledování UPS, protože nese stav agenta včetně chyb čtení z databáze.
 - Návod popisuje, co obsluha nastaví ve skupině `server` konfigurace, aby agent začal UPS sledovat.
 - Popis chyb agenta uvádí chyby podle UC7-R3 a kde k nim hledat podrobnosti.
+
+### UC7-R8
+**Popis:** Když `server.ups.url` nezačíná `http://` ani `https://`, agent ho bere jako cestu k souboru `status.json` IPP 2.0 a nabití baterie čte z něj.
+**DoD:**
+- Hodnota `url` začínající `http://` nebo `https://` (bez ohledu na velikost písmen) se čte z webového rozhraní podle UC7-R2, cokoli jiného je cesta k souboru, např. `C:\Program Files\Eaton\Intelligent Power Protector\data\status.json`.
+- UPS jsou zařízení v objektu `devices`, která mají aspoň jeden klíč začínající `UPS.`; `ups.charge` je nejnižší `UPS.PowerSummary.RemainingCapacity` z nich.
+- Při čtení ze souboru agent nepoužívá `login` ani `password` a heslo neověřuje podle UC7-R1; konfigurace s prázdným nebo ne-ASCII heslem je platná.
+- Soubor se čte v každém cyklu znovu, agent si z něj nic nepamatuje mezi cykly.
+- Na serveru s IPP 2.0 se hodnota `ups.charge` v Zabbixu shoduje s `UPS.PowerSummary.RemainingCapacity` v souboru.
+
+### UC7-R9
+**Popis:** Když agent nabití ze `status.json` nezjistí, ohlásí chybu stejně jako podle UC7-R3.
+**DoD:**
+- Chybou je chybějící nebo nečitelný soubor, obsah, který není JSON objekt ani po druhém čtení v tomtéž cyklu, chybějící číselné `time`, `time` starší než 5 minut proti času měření, žádná UPS v `devices`, UPS bez číselného `UPS.PowerSummary.RemainingCapacity` a UPS se `System.CommunicationLost` rovným 1.
+- `time` je čas zápisu souboru v milisekundách od 1970-01-01 UTC.
+- Obsah, který napoprvé není platný JSON (IPP soubor právě přepisuje), agent přečte ještě jednou; chybu hlásí, až když selže i druhé čtení.
+- Chyba se hlásí a loguje podle UC7-R3 a text chyby obsahuje cestu k souboru.
+
+### UC7-R10
+**Popis:** Dokumentace popisuje sledování UPS na serveru s IPP 2.0.
+**DoD:**
+- Návod k nastavení Zabbixu uvádí, že pro IPP 2.0 se do `url` zadá cesta k `status.json`, a uvádí výchozí cestu jeho instalace.
+- Návod uvádí, že v JSON konfigurace se zpětná lomítka cesty zdvojují.
+- Popis chyb agenta uvádí chyby podle UC7-R9.
 
 ## UC8 – Sledování trendových dat
 

@@ -92,6 +92,30 @@ a čtení zopakuje.
 Chyba se hlásí, teprve když selže i to. Výjimkou je IPP, který vůbec neodpovídá: nové
 přihlášení by jen znovu čekalo, a proto se `cannot be reached` hlásí hned.
 
+**Na hostu serveru, při čtení UPS ze `status.json` IPP 2.0:**
+
+Hlásí se stejně jako chyby IPP výše. Text začíná cestou k souboru ze `server.ups.url`
+(ve výpisu zkrácenou na `status.json`).
+
+- `... status.json cannot be read: No such file or directory`
+  Soubor na cestě není nebo ho agent nesmí číst. Typicky překlep v cestě, IPP 2.0 není
+  nainstalované nebo ještě nic nezapsalo.
+- `... status.json does not hold a JSON object: ...`
+  Obsah není JSON ani při druhém čtení po půl sekundě. Jedno nepovedené čtení, když IPP
+  soubor právě přepisuje, se nehlásí.
+- `... status.json was written 412 s ago, IPP has stopped writing it`
+  IPP soubor zapisuje každých 30 sekund a tenhle je starší než 5 minut. Typicky neběží
+  služba IPP. Nabití v souboru je poslední známé, ne aktuální, proto se neposílá.
+- `... status.json has no number in time: ...`, `... status.json has no object devices`
+  Soubor má jiný tvar, než s jakým agent počítá. Nejspíš jde o jinou verzi IPP.
+- `... status.json lists no UPS`
+  V `devices` není žádné zařízení s hodnotami `UPS.…`. Typicky UPS v IPP ještě není
+  přidaná.
+- `... status.json gives UPS ... no number in UPS.PowerSummary.RemainingCapacity`
+  UPS v souboru je, ale nabití u ní chybí.
+- `IPP lost the communication with UPS 1E47477B07 (... status.json)`
+  Totéž jako u webového rozhraní výše. Za UPS je její ID ze souboru.
+
 ## Stav 1 — varování
 
 Cyklus proběhl celý, ale něco stojí za pozornost.

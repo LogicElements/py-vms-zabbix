@@ -686,6 +686,25 @@ def test_a_ipp_password_outside_ascii_is_rejected():
         config.validate()
 
 
+@pytest.mark.parametrize("password", ["", "heslo-žluťoučké"])
+def test_the_file_of_ipp_2_takes_any_password(password):
+    """UC7-R8: status.json of IPP 2.0 needs no login, so the password is not checked."""
+    config = make_config()
+    config.server.ups.url = r"C:\Program Files\Eaton\Intelligent Power Protector\data\status.json"
+    config.server.ups.password = password
+
+    config.validate()
+
+
+@pytest.mark.parametrize("url", ["", "   ", None])
+def test_a_watched_ups_without_a_source_is_rejected(url):
+    config = make_config()
+    config.server.ups.url = url
+
+    with pytest.raises(ConfigError, match="server.ups.url"):
+        config.validate()
+
+
 def test_the_packaged_default_carries_a_server_group_that_watches_nothing():
     """UC7-R1: the operator sees the group in the file that is deployed, with a host and
     the UPS switched off."""

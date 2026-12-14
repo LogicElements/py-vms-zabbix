@@ -10,6 +10,10 @@ IPP 1.73 calls from the browser, each a POST of a form to
 
 IPP shows a UPS on USB and one on the network the same way, so how the UPS is
 connected makes no difference here.
+
+IPP 2.0 has no web interface. It writes the state of its devices every 30 seconds to
+status.json in its data folder, with the same keys, and the agent reads that file
+instead when the configured url is a path rather than a web address.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import http.client
 import json
 import socket
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -42,6 +47,14 @@ COMMUNICATION_LOST = "System.CommunicationLost"
 
 # The session the page sends before it has one.
 NO_SESSION = "0"
+
+# IPP 2.0 rewrites status.json every 30 seconds; a file older than this one was left
+# behind by an IPP that stopped, and its charge is no longer true.
+STATUS_MAX_AGE = 300
+# Pause before status.json is read a second time, when the first read caught IPP in
+# the middle of writing it.
+STATUS_REREAD_DELAY = 0.5
+UPS_PREFIX = "UPS."
 
 
 class IppError(Exception):
@@ -229,3 +242,79 @@ class IppClient:
         if not isinstance(answer, dict):
             raise IppError(f"IPP answered {action} with something else than an object")
         return answer
+
+
+class IppStatusFile:
+    """Reads the charge of the UPS from status.json, which IPP 2.0 writes.
+
+    The file is read afresh every cycle. It carries the time IPP wrote it, in
+    milliseconds since 1970 UTC, so a file IPP stopped writing is told from a fresh one.
+    """
+
+    def __init__(self, ups: UpsConfig, clock=time.time, sleep=time.sleep) -> None:
+        self._path = ups.url.strip()
+        self._clock = clock
+        self._sleep = sleep
+
+    def charge(self) -> int:
+        """Charge in % of the UPS that is worst off among those in the file."""
+        status = self._read()
+        written = status.get("time")
+        if isinstance(written, bool) or not isinstance(written, (int, float)):
+            raise IppError(f"{self._path} has no number in time: {written!r}")
+        age = self._clock() - written / 1000
+        if age > STATUS_MAX_AGE:
+            raise IppError(f"{self._path} was written {int(age)} s ago, "
+                           f"IPP has stopped writing it")
+        devices = status.get("devices")
+        if not isinstance(devices, dict):
+            raise IppError(f"{self._path} has no object devices")
+        ups = {device_id: device for device_id, device in devices.items()
+               if isinstance(device, dict) and self._is_ups(device)}
+        if not ups:
+            raise IppError(f"{self._path} lists no UPS")
+        return min(self._charge_of(device_id, device) for device_id, device in ups.items())
+
+    def _read(self) -> dict:
+        """The file as a JSON object, read once more when the first read fails to parse,
+        since IPP may have been writing it just then."""
+        try:
+            return self._parse()
+        except ValueError:
+            self._sleep(STATUS_REREAD_DELAY)
+        try:
+            return self._parse()
+        except ValueError as err:
+            raise IppError(f"{self._path} does not hold a JSON object: {err}") from err
+
+    def _parse(self) -> dict:
+        try:
+            with open(self._path, encoding="utf-8-sig") as file:
+                text = file.read()
+        except UnicodeDecodeError as err:
+            raise ValueError(f"not UTF-8: {err}") from err
+        except OSError as err:
+            raise IppError(f"{self._path} cannot be read: {err.strerror or err}") from err
+        status = json.loads(text)
+        if not isinstance(status, dict):
+            raise ValueError("something else than an object")
+        return status
+
+    @staticmethod
+    def _is_ups(device: dict) -> bool:
+        return any(isinstance(key, str) and key.startswith(UPS_PREFIX) for key in device)
+
+    def _charge_of(self, device_id: str, device: dict) -> int:
+        if device.get(COMMUNICATION_LOST) == 1:
+            raise CommunicationLost(f"IPP lost the communication with UPS {device_id} "
+                                    f"({self._path})")
+        charge = device.get(CHARGE)
+        if isinstance(charge, bool) or not isinstance(charge, (int, float)):
+            raise IppError(f"{self._path} gives UPS {device_id} no number in {CHARGE}: "
+                           f"{charge!r}")
+        return round(charge)
+
+
+def ups_reader(ups: UpsConfig) -> IppClient | IppStatusFile:
+    """What reads the UPS: the web interface of IPP 1.x, or the file of IPP 2.0."""
+    return IppClient(ups) if ups.reads_web() else IppStatusFile(ups)
