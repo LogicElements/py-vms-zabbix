@@ -144,6 +144,37 @@ pozastavené.
 Pro jednoho dva hosty jde do akce dát rovnou podmínku, že host není `LE_TEST`. Je to
 nejrychlejší cesta, ale při každém dalším hostu se akce musí znovu upravit.
 
+### 5.5 Mail při překročení otáček
+
+Když je potřeba dostat mail, jakmile turbína překročí dané otáčky (třeba při rozběhu nad
+50 ot/min), založte hostu turbíny vlastní trigger. Mail pak pošle akce z 5.3, nic dalšího
+se nenastavuje.
+
+**Data collection → Hosts**, u hostu turbíny **Triggers → Create trigger**:
+
+- **Name:** `Otáčky nad 50: {ITEM.VALUE}`
+- **Severity:** Average nebo vyšší, nižší akce z 5.3 nepropustí.
+- **Expression:** `last(/LE_TG1/vms.speed)>50`, s názvem hostu místo `LE_TG1`.
+- **OK event generation:** Expression.
+
+Mail přijde jednou při překročení meze; dokud otáčky zůstávají nad ní, další nechodí. Při
+poklesu pod mez se problém vyřeší a s operací při vyřešení z 5.3 přijde mail i o tom.
+Hystereze (Recovery expression) není potřeba, protože turbína mezí rychle projede a kolem
+ní nezůstává. Kdyby u ní setrvávala, každé překročení by poslalo nový mail; pak nastavte
+**OK event generation** na Recovery expression s nižší mezí, např.
+`last(/LE_TG1/vms.speed)<45`.
+
+Trigger patří na host, ne do šablony: import šablony ho nepřepíše a ostatní turbíny se
+nezmění. Až mail přestane být potřeba, trigger zakažte nebo smažte.
+
+Stávající trigger *Turbína pod nominálními otáčkami* se k tomu nehodí. Snížením
+`{$VMS.SPEED.NOMINAL}` by se turbína při rozběhu a doběhu brala jako běžící a triggery
+na něm závislé (kapitola 4) by hlásily falešné chyby.
+
+Jestli mail odešel, ukáže **Reports → Action log**. Problém v **Monitoring → Problems**
+bez záznamu v Action logu znamená, že ho akce nepropustila, typicky kvůli prioritě pod
+Average nebo hostu mimo skupinu `VMS`.
+
 ## 6. Surová data VMS a TVMS
 
 Tabulky surových dat se v Zabbixu nenastavují, šablona na ně má položky i triggery hotové.
