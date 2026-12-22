@@ -53,7 +53,7 @@
 | UC7-R8 | Nabití z `status.json` IPP 2.0, když `url` není webová adresa | Hotovo | tests/test_ups_status.py, tests/test_config.py, tests/test_agent.py |
 | UC7-R9 | Chybějící, nečitelný nebo přes 5 minut starý `status.json` jako chyba | Hotovo | tests/test_ups_status.py, tests/test_agent.py |
 | UC7-R10 | Dokumentace sledování UPS z `status.json` IPP 2.0 | Hotovo | N/A |
-| UC7-R11 | Přítomnost napájecího napětí UPS odesílaná jako `ups.ac_present`, z IPP 1.x i 2.0 | Zbývá | |
+| UC7-R11 | Přítomnost napájecího napětí UPS odesílaná jako `ups.ac_present`, z IPP 1.x i 2.0 | Hotovo | tests/test_ups.py, tests/test_ups_status.py, tests/test_agent.py |
 | UC7-R12 | Trigger AC not present při výpadku napájecího napětí | Hotovo | tests/test_triggers.py, tests/test_template.py |
 | UC7-R13 | Dokumentace sledování napájecího napětí UPS | Hotovo | N/A |
 | UC8-R1 | Tabulka trendových dat, okno čtení a posun času v konfiguraci databáze, výchozí `dukovany_local` | Hotovo | tests/test_config.py, tests/test_collector.py |

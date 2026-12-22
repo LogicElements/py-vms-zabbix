@@ -37,7 +37,7 @@
 | 15 | Sledování trendových dat | [x] |
 | 16 | UPS ze `status.json` IPP 2.0 | [x] |
 | 17 | Opakované čtení zamčeného `status.json` | [x] |
-| 18 | Přítomnost napájecího napětí UPS | [ ] |
+| 18 | Přítomnost napájecího napětí UPS | [x] |
 
 
 ### Etapa 1 – Kostra balíčku a konfigurace
@@ -582,3 +582,6 @@ dokončená.
 **Stav:** kroky 1 až 6 jsou hotové. UC7-R12 a UC7-R13 jsou Hotovo. UC7-R11 čeká na ruční
 krok 7: ukázky z obou verzí IPP mají `ACPresent` 1, hodnota 0 při výpadku na skutečné UPS
 ještě ověřená není.
+
+**Ověření na serveru (verze 0.7.0, 2026-12-22):** ruční krok 7 prošel, UC7-R11 je Hotovo
+a etapa 18 je dokončená.
