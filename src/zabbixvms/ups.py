@@ -1,4 +1,5 @@
-"""Reads the charge of the UPS of the server from Eaton Intelligent Power Protector.
+"""Reads the charge of the UPS of the server, and whether it has AC, from Eaton
+Intelligent Power Protector.
 
 IPP has no documented interface. The agent talks to the services the web page of
 IPP 1.73 calls from the browser, each a POST of a form to
@@ -28,6 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import NamedTuple
 
 from zabbixvms.config import UpsConfig
 
@@ -43,6 +45,7 @@ NODE_FIELDS = json.dumps(["nodeID", "System.Tag"])
 UPS_TAG = "UPS"
 
 CHARGE = "UPS.PowerSummary.RemainingCapacity"
+AC_PRESENT = "UPS.PowerSummary.PresentStatus.ACPresent"
 COMMUNICATION_LOST = "System.CommunicationLost"
 
 # The session the page sends before it has one.
@@ -52,13 +55,22 @@ NO_SESSION = "0"
 # behind by an IPP that stopped, and its charge is no longer true.
 STATUS_MAX_AGE = 300
 # Pause before status.json is read a second time, when the first read caught IPP in
-# the middle of writing it.
+# the middle of writing it: the file was locked, or only a part of it was there.
 STATUS_REREAD_DELAY = 0.5
 UPS_PREFIX = "UPS."
 
 
+class UpsState(NamedTuple):
+    """What one read of IPP says about the UPS of the server."""
+
+    # Charge of the battery in %.
+    charge: int
+    # 1 while the UPS has AC on its input, 0 when it runs on the battery.
+    ac_present: int
+
+
 class IppError(Exception):
-    """IPP could not tell the charge of the UPS."""
+    """IPP could not tell the state of the UPS."""
 
 
 class CommunicationLost(IppError):
@@ -67,6 +79,26 @@ class CommunicationLost(IppError):
 
 class IppUnreachable(IppError):
     """No answer came from IPP at all; a new login would get none either."""
+
+
+def _worst_of(states: list[UpsState]) -> UpsState:
+    """The lowest charge and the lowest AC, each of whichever UPS has it."""
+    return UpsState(charge=min(state.charge for state in states),
+                    ac_present=min(state.ac_present for state in states))
+
+
+def _state_from(values: dict, source: str) -> UpsState:
+    """The state of one UPS out of its values, which both versions of IPP key alike.
+
+    The source starts the text of the error, up to the value that is missing.
+    """
+    charge = values.get(CHARGE)
+    if isinstance(charge, bool) or not isinstance(charge, (int, float)):
+        raise IppError(f"{source} no number in {CHARGE}: {charge!r}")
+    ac_present = values.get(AC_PRESENT)
+    if isinstance(ac_present, bool) or ac_present not in (0, 1):
+        raise IppError(f"{source} neither 0 nor 1 in {AC_PRESENT}: {ac_present!r}")
+    return UpsState(charge=round(charge), ac_present=int(ac_present))
 
 
 def encode_password(password: str, challenge: str) -> str:
@@ -132,7 +164,7 @@ def _unverified_context() -> ssl.SSLContext:
 
 
 class IppClient:
-    """Logs in to IPP like its web page does and reads the charge of its UPS."""
+    """Logs in to IPP like its web page does and reads the state of its UPS."""
 
     def __init__(self, ups: UpsConfig, timeout: float = TIMEOUT) -> None:
         self._ups = ups
@@ -145,8 +177,8 @@ class IppClient:
             urllib.request.ProxyHandler({}), _HTTPHandler(),
             _HTTPSHandler(context=self.ssl_context))
 
-    def charge(self) -> int:
-        """Charge in % of the UPS that is worst off among those IPP manages.
+    def state(self) -> UpsState:
+        """State of the UPS IPP manages, of several the worst of each value.
 
         The session of an earlier cycle is used as long as IPP takes it. How IPP turns
         down a session that expired is not known, so a failed read on a kept session
@@ -156,13 +188,13 @@ class IppClient:
         """
         if self._session is not None:
             try:
-                return self._read_charge()
+                return self._read_state()
             except (CommunicationLost, IppUnreachable):
                 raise
             except IppError:
                 self._session = None
         self._login()
-        return self._read_charge()
+        return self._read_state()
 
     def _login(self) -> None:
         challenge = self._call("user_srv.js", "queryLoginChallenge").get("challenge")
@@ -177,7 +209,7 @@ class IppClient:
             raise IppError(f"IPP turned down the login of user {self._ups.login!r}")
         self._session = str(session)
 
-    def _read_charge(self) -> int:
+    def _read_state(self) -> UpsState:
         listed = self._call("data_srv.js", "getNodeData",
                             {"filter": POWER_SOURCES, "fieldSet": NODE_FIELDS}).get("data")
         if not isinstance(listed, list):
@@ -191,7 +223,7 @@ class IppClient:
                            {"nodes": json.dumps(ups_ids)}).get("nodeData")
         if not isinstance(nodes, dict):
             raise IppError("IPP answered loadNodeData without the data of the nodes")
-        return min(self._charge_of(node_id, nodes.get(node_id)) for node_id in ups_ids)
+        return _worst_of([self._state_of(node_id, nodes.get(node_id)) for node_id in ups_ids])
 
     @staticmethod
     def _is_ups(node: dict) -> bool:
@@ -199,15 +231,12 @@ class IppClient:
         return isinstance(tags, str) and UPS_TAG in tags.split(",")
 
     @staticmethod
-    def _charge_of(node_id: str, node) -> int:
+    def _state_of(node_id: str, node) -> UpsState:
         if not isinstance(node, dict):
             raise IppError(f"IPP answered loadNodeData without UPS {node_id}")
         if node.get(COMMUNICATION_LOST) == 1:
             raise CommunicationLost(f"IPP lost the communication with UPS {node_id}")
-        charge = node.get(CHARGE)
-        if isinstance(charge, bool) or not isinstance(charge, (int, float)):
-            raise IppError(f"IPP gave UPS {node_id} no number in {CHARGE}: {charge!r}")
-        return round(charge)
+        return _state_from(node, f"IPP gave UPS {node_id}")
 
     def _call(self, service: str, action: str, form: dict | None = None) -> dict:
         """POST one form to a service of IPP and return its JSON answer."""
@@ -245,7 +274,7 @@ class IppClient:
 
 
 class IppStatusFile:
-    """Reads the charge of the UPS from status.json, which IPP 2.0 writes.
+    """Reads the state of the UPS from status.json, which IPP 2.0 writes.
 
     The file is read afresh every cycle. It carries the time IPP wrote it, in
     milliseconds since 1970 UTC, so a file IPP stopped writing is told from a fresh one.
@@ -256,8 +285,8 @@ class IppStatusFile:
         self._clock = clock
         self._sleep = sleep
 
-    def charge(self) -> int:
-        """Charge in % of the UPS that is worst off among those in the file."""
+    def state(self) -> UpsState:
+        """State of the UPS in the file, of several the worst of each value."""
         status = self._read()
         written = status.get("time")
         if isinstance(written, bool) or not isinstance(written, (int, float)):
@@ -273,17 +302,20 @@ class IppStatusFile:
                if isinstance(device, dict) and self._is_ups(device)}
         if not ups:
             raise IppError(f"{self._path} lists no UPS")
-        return min(self._charge_of(device_id, device) for device_id, device in ups.items())
+        return _worst_of([self._state_of(device_id, device)
+                          for device_id, device in ups.items()])
 
     def _read(self) -> dict:
-        """The file as a JSON object, read once more when the first read fails to parse,
-        since IPP may have been writing it just then."""
+        """The file as a JSON object, read once more when the first read is denied or
+        fails to parse, since IPP may have been writing it just then."""
         try:
+            try:
+                return self._parse()
+            except (PermissionError, ValueError):
+                self._sleep(STATUS_REREAD_DELAY)
             return self._parse()
-        except ValueError:
-            self._sleep(STATUS_REREAD_DELAY)
-        try:
-            return self._parse()
+        except OSError as err:
+            raise IppError(f"{self._path} cannot be read: {err.strerror or err}") from err
         except ValueError as err:
             raise IppError(f"{self._path} does not hold a JSON object: {err}") from err
 
@@ -293,8 +325,6 @@ class IppStatusFile:
                 text = file.read()
         except UnicodeDecodeError as err:
             raise ValueError(f"not UTF-8: {err}") from err
-        except OSError as err:
-            raise IppError(f"{self._path} cannot be read: {err.strerror or err}") from err
         status = json.loads(text)
         if not isinstance(status, dict):
             raise ValueError("something else than an object")
@@ -304,15 +334,11 @@ class IppStatusFile:
     def _is_ups(device: dict) -> bool:
         return any(isinstance(key, str) and key.startswith(UPS_PREFIX) for key in device)
 
-    def _charge_of(self, device_id: str, device: dict) -> int:
+    def _state_of(self, device_id: str, device: dict) -> UpsState:
         if device.get(COMMUNICATION_LOST) == 1:
             raise CommunicationLost(f"IPP lost the communication with UPS {device_id} "
                                     f"({self._path})")
-        charge = device.get(CHARGE)
-        if isinstance(charge, bool) or not isinstance(charge, (int, float)):
-            raise IppError(f"{self._path} gives UPS {device_id} no number in {CHARGE}: "
-                           f"{charge!r}")
-        return round(charge)
+        return _state_from(device, f"{self._path} gives UPS {device_id}")
 
 
 def ups_reader(ups: UpsConfig) -> IppClient | IppStatusFile:

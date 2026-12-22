@@ -36,6 +36,8 @@
 | 14 | Stav agenta jen na hostu serveru | [x] |
 | 15 | Sledování trendových dat | [x] |
 | 16 | UPS ze `status.json` IPP 2.0 | [x] |
+| 17 | Opakované čtení zamčeného `status.json` | [x] |
+| 18 | Přítomnost napájecího napětí UPS | [ ] |
 
 
 ### Etapa 1 – Kostra balíčku a konfigurace
@@ -555,3 +557,28 @@ UC7-R9 a UC7-R10 jsou Hotovo. UC7-R8 čeká na ruční krok 13 na serveru s IPP 
 **Ověření na serveru (verze 0.6.0, 2026-12-14):** na serveru s IPP 2.0 agent čte
 `status.json` a vše funguje. Ruční krok 13 tím prošel, UC7-R8 je Hotovo a etapa 16 je
 dokončená.
+
+### Etapa 17 – Opakované čtení zamčeného `status.json`
+**Účel:** Nehlásit chybu, když se čtení `status.json` potká se zápisem IPP a Windows vrátí `Permission denied`.
+**Řeší:** UC7-R9
+**Kroky:**
+1. V `IppStatusFile` po odepřeném přístupu soubor po půl sekundě přečíst ještě jednou, stejně jako po neplatném JSON; chybějící soubor hlásit hned.
+2. Napsat testy se skutečně zamčeným souborem: zámek uvolněný před druhým čtením projde, trvající zámek je chyba s cestou k souboru.
+3. Upravit `CHYBY-agenta.md` a `NAVRH-zabbixvms.md`.
+4. Zvýšit verzi balíčku na 0.6.1 a sestavit ho podle `CLAUDE.md`.
+
+### Etapa 18 – Přítomnost napájecího napětí UPS
+**Účel:** Odesílat z obou verzí IPP, zda má UPS napájecí napětí, a hlásit jeho výpadek.
+**Řeší:** UC7-R11, UC7-R12, UC7-R13
+**Kroky:**
+1. V `ups.py` nahradit `charge()` obou tříd metodou `state()`, která z jednoho čtení vrátí nabití i `ACPresent`, u více UPS nejhorší hodnotu každého z nich; chybějící nebo jiné než 0 a 1 je `IppError`.
+2. V `agent.py` odesílat `ups.ac_present` spolu s `ups.charge`.
+3. Do `metrics.py` doplnit metriku a trigger AC not present a přegenerovat `zabbix_template.yaml`.
+4. Napsat testy obou zdrojů (1, 0, více UPS, chybějící a neplatná hodnota), odeslání agentem, triggeru a šablony.
+5. Doplnit `NAVOD-zabbix.md`, `CHYBY-agenta.md`, `NAVRH-zabbixvms.md` a `README.md`.
+6. Zvýšit verzi balíčku na 0.7.0 a sestavit ho podle `CLAUDE.md`.
+7. Ručně ověřit na serveru s IPP 1.73 i s IPP 2.0: `ups.ac_present` je 1, po odpojení UPS od napájení 0 a ozve se AC not present.
+
+**Stav:** kroky 1 až 6 jsou hotové. UC7-R12 a UC7-R13 jsou Hotovo. UC7-R11 čeká na ruční
+krok 7: ukázky z obou verzí IPP mají `ACPresent` 1, hodnota 0 při výpadku na skutečné UPS
+ještě ověřená není.

@@ -274,6 +274,15 @@ SERVER_METRICS = (
         description="Nabití baterie UPS podle IPP; při více UPS nejnižší z nich",
     ),
     Metric(
+        key="ups.ac_present",
+        name="Napájecí napětí UPS",
+        value_type=ValueType.UNSIGNED,
+        units="",
+        description="Přítomnost napájecího napětí na vstupu UPS podle IPP: 1 = napětí je, "
+                    "0 = napětí chybí a UPS běží z baterie; při více UPS 0, jakmile chybí "
+                    "u jedné",
+    ),
+    Metric(
         key="vms.agent_status",
         name="Stav agenta",
         value_type=ValueType.UNSIGNED,
@@ -305,6 +314,13 @@ SERVER_TRIGGERS = (
         key="ups.charge",
         condition="last({METRIC})<{$VMS.UPS.CHARGE.MIN}",
         priority="HIGH",
+    ),
+    Trigger(
+        # Comes first in an outage; the charge follows only once the battery runs low.
+        name="AC not present",
+        key="ups.ac_present",
+        condition="last({METRIC})=0",
+        priority="AVERAGE",
     ),
 ) + AGENT_TRIGGERS
 

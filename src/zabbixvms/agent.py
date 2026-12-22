@@ -37,6 +37,7 @@ MAX_ERROR_LENGTH = 255
 STATUS_KEY = "vms.agent_status"
 ERROR_KEY = "vms.agent_error"
 CHARGE_KEY = "ups.charge"
+AC_PRESENT_KEY = "ups.ac_present"
 
 # How many cycles in a row may fail to reach Zabbix before the log says so. A blip is
 # worth nothing to anybody: the report of it could only travel once the connection is
@@ -105,7 +106,9 @@ class Agent:
 
     def server_cycle(self) -> None:
         """The values of the server read and sent to its host."""
-        self._sender.send_to(self._config.server.host, {CHARGE_KEY: self.ups.charge()})
+        state = self.ups.state()
+        self._sender.send_to(self._config.server.host, {CHARGE_KEY: state.charge,
+                                                        AC_PRESENT_KEY: state.ac_present})
 
     def run(self) -> None:
         """Repeat the cycle until stop() is called."""

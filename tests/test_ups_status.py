@@ -1,4 +1,5 @@
-"""Tests of reading the charge of the UPS from status.json of IPP 2.0 (UC7-R8, UC7-R9).
+"""Tests of reading the charge of the UPS from status.json of IPP 2.0 (UC7-R8, UC7-R9,
+UC7-R11).
 
 The sample in tests/data/ipp/status.json is what IPP 2.0 wrote on a server, with the
 address and the serial number of the UPS made up.
@@ -9,6 +10,8 @@ import json
 from pathlib import Path
 
 import pytest
+import win32con
+import win32file
 
 from zabbixvms.config import UpsConfig
 from zabbixvms.ups import (STATUS_MAX_AGE, CommunicationLost, IppClient, IppError,
@@ -19,6 +22,7 @@ SAMPLE = json.loads((Path(__file__).resolve().parent / "data" / "ipp" / "status.
 DEVICE_ID = "1E00000001"
 WRITTEN = SAMPLE["time"] / 1000
 CHARGE = "UPS.PowerSummary.RemainingCapacity"
+AC_PRESENT = "UPS.PowerSummary.PresentStatus.ACPresent"
 
 
 class Status:
@@ -45,15 +49,24 @@ class Status:
         self.write(self.torn.pop(0) if self.torn else None)
 
     def charge(self):
+        return self.state().charge
+
+    def state(self):
         self.write(self.torn.pop(0) if self.torn else None)
         reader = IppStatusFile(UpsConfig(enabled=True, url=str(self.path)),
                                clock=lambda: self.now, sleep=self.sleep)
-        return reader.charge()
+        return reader.state()
 
 
 @pytest.fixture
 def status(tmp_path):
     return Status(tmp_path / "status.json")
+
+
+def lock(path):
+    """Opens the file for writing and lets nobody else in, until the handle is closed."""
+    return win32file.CreateFile(str(path), win32con.GENERIC_WRITE, 0, None,
+                                win32con.OPEN_EXISTING, 0, None)
 
 
 def test_the_charge_is_the_remaining_capacity_in_the_file(status):
@@ -90,21 +103,23 @@ def test_the_file_is_read_afresh_every_cycle(status):
     reader = IppStatusFile(UpsConfig(enabled=True, url=str(status.path)),
                            clock=lambda: status.now)
     status.write()
-    assert reader.charge() == 100
+    assert reader.state().charge == 100
 
     status.device()[CHARGE] = 61
     status.write()
 
-    assert reader.charge() == 61
+    assert reader.state().charge == 61
 
 
 def test_a_file_that_is_not_there_is_an_error(tmp_path):
     """UC7-R9: a missing file is an error that names the file."""
     path = tmp_path / "chybi.json"
-    reader = IppStatusFile(UpsConfig(enabled=True, url=str(path)))
+    pauses = []
+    reader = IppStatusFile(UpsConfig(enabled=True, url=str(path)), sleep=pauses.append)
 
     with pytest.raises(IppError, match="chybi.json"):
-        reader.charge()
+        reader.state().charge
+    assert not pauses
 
 
 def test_a_file_torn_by_writing_is_read_once_more(status):
@@ -119,6 +134,40 @@ def test_an_empty_file_is_read_once_more_too(status):
     status.torn = [""]
 
     assert status.charge() == 100
+
+
+def test_a_file_locked_by_writing_is_read_once_more(status):
+    """UC7-R9: IPP holding the file open while it writes it is no error."""
+    status.write()
+    handle = lock(status.path)
+    pauses = []
+
+    def sleep(seconds):
+        pauses.append(seconds)
+        handle.Close()
+
+    reader = IppStatusFile(UpsConfig(enabled=True, url=str(status.path)),
+                           clock=lambda: status.now, sleep=sleep)
+    try:
+        assert reader.state().charge == 100
+    finally:
+        handle.Close()
+    assert len(pauses) == 1
+
+
+def test_a_file_that_stays_locked_is_an_error(status):
+    """UC7-R9: a file denied at the second read too is an error that names it."""
+    status.write()
+    pauses = []
+    reader = IppStatusFile(UpsConfig(enabled=True, url=str(status.path)),
+                           clock=lambda: status.now, sleep=pauses.append)
+    handle = lock(status.path)
+    try:
+        with pytest.raises(IppError, match="status.json cannot be read: Permission denied"):
+            reader.state().charge
+    finally:
+        handle.Close()
+    assert len(pauses) == 1
 
 
 def test_a_file_that_stays_broken_is_an_error(status):
@@ -189,6 +238,40 @@ def test_a_ups_without_a_number_in_the_charge_is_an_error(status, charge):
 
     with pytest.raises(IppError, match=CHARGE):
         status.charge()
+
+
+def test_the_sample_ups_has_ac(status):
+    """UC7-R11: what IPP 2.0 wrote while the UPS was on the mains."""
+    assert status.state().ac_present == 1
+
+
+def test_a_ups_without_ac_is_told(status):
+    """UC7-R11: ups.ac_present is ACPresent of the file, the charge stays what it is."""
+    status.device()[AC_PRESENT] = 0
+
+    assert status.state() == (100, 0)
+
+
+def test_one_of_several_ups_without_ac_is_enough(status):
+    """UC7-R11: the charge and the AC may be worst at two different UPS."""
+    second = copy.deepcopy(status.device())
+    second[CHARGE] = 42
+    status.content["devices"]["1E00000002"] = second
+    status.device()[AC_PRESENT] = 0
+
+    assert status.state() == (42, 0)
+
+
+@pytest.mark.parametrize("value", [None, "1", True, 2])
+def test_an_ac_that_is_not_0_or_1_is_an_error(status, value):
+    """UC7-R11: without knowing the AC nothing is said about it."""
+    if value is None:
+        del status.device()[AC_PRESENT]
+    else:
+        status.device()[AC_PRESENT] = value
+
+    with pytest.raises(IppError, match=f"status.json.*{DEVICE_ID}.*ACPresent"):
+        status.state()
 
 
 def test_a_ups_ipp_lost_the_communication_with_is_an_error(status):

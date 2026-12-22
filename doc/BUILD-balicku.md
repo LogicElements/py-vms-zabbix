@@ -52,7 +52,7 @@ Bez něj `build.bat` upozorní, že se databázové testy přeskakují.
 Verze balíčku je na jediném místě, v `src/zabbixvms/__init__.py`:
 
 ```python
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 ```
 
 `pyproject.toml` si ji odtud bere (`dynamic = ["version"]`), takže se obě čísla nemají jak

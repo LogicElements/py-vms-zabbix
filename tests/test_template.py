@@ -349,6 +349,15 @@ def test_the_power_fails_below_the_macro_of_the_server_template():
         f"last(/{SERVER_TEMPLATE_NAME}/ups.charge)<{{$VMS.UPS.CHARGE.MIN}}"
 
 
+def test_the_server_template_reports_a_ups_without_ac():
+    """UC7-R12: the expression reads the AC of this template."""
+    trigger = next(trigger for trigger in server_triggers()
+                   if trigger["name"] == "AC not present")
+
+    assert trigger["expression"] == f"last(/{SERVER_TEMPLATE_NAME}/ups.ac_present)=0"
+    assert trigger["priority"] == "AVERAGE"
+
+
 def test_the_server_template_declares_its_macro():
     """UC7-R6: the limit of 50 % can be overridden on the host of the server."""
     assert server_template_of(exported())["macros"] == [

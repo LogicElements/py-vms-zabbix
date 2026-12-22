@@ -53,6 +53,9 @@
 | UC7-R8 | Nabití z `status.json` IPP 2.0, když `url` není webová adresa | Hotovo | tests/test_ups_status.py, tests/test_config.py, tests/test_agent.py |
 | UC7-R9 | Chybějící, nečitelný nebo přes 5 minut starý `status.json` jako chyba | Hotovo | tests/test_ups_status.py, tests/test_agent.py |
 | UC7-R10 | Dokumentace sledování UPS z `status.json` IPP 2.0 | Hotovo | N/A |
+| UC7-R11 | Přítomnost napájecího napětí UPS odesílaná jako `ups.ac_present`, z IPP 1.x i 2.0 | Zbývá | |
+| UC7-R12 | Trigger AC not present při výpadku napájecího napětí | Hotovo | tests/test_triggers.py, tests/test_template.py |
+| UC7-R13 | Dokumentace sledování napájecího napětí UPS | Hotovo | N/A |
 | UC8-R1 | Tabulka trendových dat, okno čtení a posun času v konfiguraci databáze, výchozí `dukovany_local` | Hotovo | tests/test_config.py, tests/test_collector.py |
 | UC8-R2 | Pole signálů v konfiguraci každé turbíny | Hotovo | tests/test_config.py |
 | UC8-R3 | Stáří signálu z posledního záznamu v okně nejnovějších řádků tabulky | Hotovo | tests/test_collector.py, tests/test_collector_db.py |
@@ -524,7 +527,7 @@ z baterie UPS a hrozí jeho vypnutí. Spouštěčem je každý cyklus měření.
 Servery napájí UPS Eaton, kterou spravuje Eaton Intelligent Power Protector (IPP). UPS je
 k IPP připojená přes USB nebo po síti; IPP obě připojení vystavuje stejně ve svém webovém
 rozhraní na serveru. Agent se k tomuto rozhraní přihlásí stejně jako prohlížeč, přečte
-nabití baterie a odešle ho na host serveru. IPP 2.0 webové rozhraní nemá; stav UPS zapisuje
+nabití baterie a přítomnost napájecího napětí a odešle je na host serveru. IPP 2.0 webové rozhraní nemá; stav UPS zapisuje
 každých 30 sekund do souboru `status.json` ve své složce `data` a agent ho čte odtud. Na
 serverech zůstávají obě verze IPP vedle sebe, proto agent umí oba zdroje. Host serveru nese metriky společné celému
 serveru, ne jedné turbíně; UPS je první z nich a další mohou přibýt vedle ní. Nese také stav
@@ -535,6 +538,7 @@ Sada metrik odesílaných na host serveru:
 | Klíč | Název | Typ hodnoty | Jednotka | Popis |
 | --- | --- | --- | --- | --- |
 | `ups.charge` | Nabití baterie UPS | Numeric (unsigned) | % | Nabití baterie UPS podle IPP; při více UPS nejnižší z nich |
+| `ups.ac_present` | Napájecí napětí UPS | Numeric (unsigned) | | Přítomnost napájecího napětí na vstupu UPS podle IPP: 1 = napětí je, 0 = napětí chybí a UPS běží z baterie; při více UPS 0, jakmile chybí u jedné |
 | `vms.agent_status` | Stav agenta | Numeric (unsigned) | | 0 = cyklus proběhl bez chyby, 1 = varování, 2 = chyba při čtení z databáze nebo z IPP. Popis chyby nese `vms.agent_error`. |
 | `vms.agent_error` | Poslední chyba agenta | Character | | Text poslední chyby nebo varování agenta, u turbíny s jejím názvem na začátku; prázdný, když je vše v pořádku. |
 
@@ -542,12 +546,15 @@ Sada metrik odesílaných na host serveru:
 | --- | --- | --- | --- |
 | `ups.charge` | IPP, `data_srv.js?action=loadNodeData` | `UPS.PowerSummary.RemainingCapacity` | nejnižší hodnota přes uzly UPS v IPP |
 | `ups.charge` | IPP 2.0, `status.json` | `devices.<id>.UPS.PowerSummary.RemainingCapacity` | nejnižší hodnota přes UPS v `devices` |
+| `ups.ac_present` | IPP, `data_srv.js?action=loadNodeData` | `UPS.PowerSummary.PresentStatus.ACPresent` | nejnižší hodnota přes uzly UPS v IPP |
+| `ups.ac_present` | IPP 2.0, `status.json` | `devices.<id>.UPS.PowerSummary.PresentStatus.ACPresent` | nejnižší hodnota přes UPS v `devices` |
 
 Sada triggerů šablony serveru:
 
 | Název triggeru | Klíč metriky | Podmínka | Priorita |
 | --- | --- | --- | --- |
 | Chyba napájení: {ITEM.VALUE} | `ups.charge` | `last({METRIC})<{$VMS.UPS.CHARGE.MIN}` | HIGH |
+| AC not present | `ups.ac_present` | `last({METRIC})=0` | AVERAGE |
 | Agent hlásí chybu nebo varování | `vms.agent_status` | `last({METRIC})>0` | WARNING |
 | Z hostu nepřišla žádná hodnota 5m | `vms.agent_status` | `nodata({METRIC},5m)=1` | HIGH |
 | Chyba agenta: {ITEM.VALUE} | `vms.agent_error` | `length(last({METRIC}))>0` | AVERAGE |
@@ -628,9 +635,9 @@ Makra šablony serveru:
 ### UC7-R9
 **Popis:** Když agent nabití ze `status.json` nezjistí, ohlásí chybu stejně jako podle UC7-R3.
 **DoD:**
-- Chybou je chybějící nebo nečitelný soubor, obsah, který není JSON objekt ani po druhém čtení v tomtéž cyklu, chybějící číselné `time`, `time` starší než 5 minut proti času měření, žádná UPS v `devices`, UPS bez číselného `UPS.PowerSummary.RemainingCapacity` a UPS se `System.CommunicationLost` rovným 1.
+- Chybou je chybějící soubor, soubor s odepřeným přístupem nebo obsahem, který není JSON objekt, ani po druhém čtení v tomtéž cyklu, chybějící číselné `time`, `time` starší než 5 minut proti času měření, žádná UPS v `devices`, UPS bez číselného `UPS.PowerSummary.RemainingCapacity` a UPS se `System.CommunicationLost` rovným 1.
 - `time` je čas zápisu souboru v milisekundách od 1970-01-01 UTC.
-- Obsah, který napoprvé není platný JSON (IPP soubor právě přepisuje), agent přečte ještě jednou; chybu hlásí, až když selže i druhé čtení.
+- Soubor, ke kterému je napoprvé odepřený přístup nebo jehož obsah není platný JSON (IPP ho právě přepisuje), agent po půl sekundě přečte ještě jednou; chybu hlásí, až když selže i druhé čtení. Chybějící soubor se znovu nečte.
 - Chyba se hlásí a loguje podle UC7-R3 a text chyby obsahuje cestu k souboru.
 
 ### UC7-R10
@@ -639,6 +646,27 @@ Makra šablony serveru:
 - Návod k nastavení Zabbixu uvádí, že pro IPP 2.0 se do `url` zadá cesta k `status.json`, a uvádí výchozí cestu jeho instalace.
 - Návod uvádí, že v JSON konfigurace se zpětná lomítka cesty zdvojují.
 - Popis chyb agenta uvádí chyby podle UC7-R9.
+
+### UC7-R11
+**Popis:** Agent v každém cyklu odešle na host serveru vedle nabití i přítomnost napájecího napětí UPS jako `ups.ac_present`, z IPP 1.x i z IPP 2.0.
+**DoD:**
+- `ups.ac_present` je `UPS.PowerSummary.PresentStatus.ACPresent`: 1, když napájecí napětí je, 0, když chybí. Při více UPS je 0, jakmile je 0 u kterékoli z nich.
+- Hodnota se čte ze stejného zdroje a ze stejné odpovědi jako `ups.charge`: z webového rozhraní podle UC7-R2, ze souboru podle UC7-R8. Další dotaz na IPP nevzniká.
+- Chybějící `ACPresent` nebo jiná hodnota než 0 a 1 je chyba podle UC7-R3, u souboru podle UC7-R9.
+- Při každé chybě čtení UPS a při vypnutém sledování UPS se `ups.ac_present` neodesílá, stejně jako `ups.charge`.
+- Na serveru s IPP 1.73 i na serveru s IPP 2.0 je `ups.ac_present` v Zabbixu 1 a po odpojení UPS od napájení se změní na 0.
+
+### UC7-R12
+**Popis:** Šablona serveru hlásí výpadek napájecího napětí UPS.
+**DoD:**
+- Trigger AC not present s prioritou AVERAGE přejde do problémového stavu, když je poslední `ups.ac_present` rovné 0, a po návratu na 1 skončí.
+- Trigger nezávisí na nabití baterie ani na triggeru Chyba napájení.
+
+### UC7-R13
+**Popis:** Dokumentace popisuje sledování napájecího napětí UPS.
+**DoD:**
+- Návod k nastavení Zabbixu popisuje metriku `ups.ac_present`, trigger AC not present a to, že se šablona naimportuje před aktualizací agenta.
+- Popis chyb agenta uvádí chybu podle UC7-R11 a odmítnutou hodnotu, když v Zabbixu položka chybí.
 
 ## UC8 – Sledování trendových dat
 

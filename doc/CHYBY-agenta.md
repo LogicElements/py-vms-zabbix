@@ -57,8 +57,8 @@ dál a další cyklus to zkusí znovu.
 
 Text těchto chyb nemá na začátku název turbíny. Chyba IPP nezastaví odesílání hodnot turbín
 a chyba databáze zase odesílání nabití; oba zdroje se hlásí ve stejném stavu agenta na hostu
-serveru. V cyklu s chybou agent nabití `ups.charge` neodešle. Jakmile příčina zmizí, nabití
-v dalším cyklu zase přijde, bez restartu služby.
+serveru. V cyklu s chybou agent neodešle nabití `ups.charge` ani napájecí napětí
+`ups.ac_present`. Jakmile příčina zmizí, v dalším cyklu zase přijdou, bez restartu služby.
 
 - `IPP at https://localhost:4680 cannot be reached: ...`
   Na adrese z `server.ups.url` nikdo neodpovídá, nebo neodpověděl do 10 sekund. Typicky
@@ -83,9 +83,15 @@ v dalším cyklu zase přijde, bez restartu služby.
   than JSON`, `IPP gave UPS ... no number in UPS.PowerSummary.RemainingCapacity` a podobné
   IPP odpověděl jinak, než jak odpovídá verze 1.73, podle které agent vznikl. Nejčastěji
   jde o jinou verzi IPP. Podrobnosti najdete v logu.
-- `Zabbix rejected 1 of 1 values of host LE_server`
+- `IPP gave UPS ... neither 0 nor 1 in UPS.PowerSummary.PresentStatus.ACPresent: ...`
+  IPP u UPS neuvádí, jestli má napájecí napětí. Za dvojtečkou je, co místo toho poslal,
+  `None` znamená, že hodnota chybí. Nejspíš jde o jinou verzi IPP nebo model UPS.
+- `Zabbix rejected 2 of 2 values of host LE_server`
   Host serveru toho jména v Zabbixu není. Jméno musí přesně odpovídat `server.host`
   z konfigurace.
+- `Zabbix rejected 1 of 2 values of host LE_server`
+  Host existuje, ale chybí mu jedna z položek. Typicky po aktualizaci agenta, když se
+  nenaimportovala nová šablona; `ups.ac_present` přibyla ve verzi 0.7.0.
 
 Kvůli vypršelé nebo odmítnuté session se agent k IPP jednou za cyklus přihlásí znovu
 a čtení zopakuje.
@@ -98,8 +104,12 @@ Hlásí se stejně jako chyby IPP výše. Text začíná cestou k souboru ze `se
 (ve výpisu zkrácenou na `status.json`).
 
 - `... status.json cannot be read: No such file or directory`
-  Soubor na cestě není nebo ho agent nesmí číst. Typicky překlep v cestě, IPP 2.0 není
-  nainstalované nebo ještě nic nezapsalo.
+  Soubor na cestě není. Typicky překlep v cestě, IPP 2.0 není nainstalované nebo ještě nic
+  nezapsalo.
+- `... status.json cannot be read: Permission denied`
+  Agent soubor nepřečetl ani napodruhé po půl sekundě. Typicky účet služby agenta nemá
+  k souboru právo čtení, nebo ho jiný program drží otevřený. Jedno odepřené čtení, když IPP
+  soubor právě přepisuje, se nehlásí.
 - `... status.json does not hold a JSON object: ...`
   Obsah není JSON ani při druhém čtení po půl sekundě. Jedno nepovedené čtení, když IPP
   soubor právě přepisuje, se nehlásí.
@@ -113,6 +123,8 @@ Hlásí se stejně jako chyby IPP výše. Text začíná cestou k souboru ze `se
   přidaná.
 - `... status.json gives UPS ... no number in UPS.PowerSummary.RemainingCapacity`
   UPS v souboru je, ale nabití u ní chybí.
+- `... status.json gives UPS ... neither 0 nor 1 in UPS.PowerSummary.PresentStatus.ACPresent: ...`
+  UPS v souboru je, ale neuvádí, jestli má napájecí napětí.
 - `IPP lost the communication with UPS 1E47477B07 (... status.json)`
   Totéž jako u webového rozhraní výše. Za UPS je její ID ze souboru.
 

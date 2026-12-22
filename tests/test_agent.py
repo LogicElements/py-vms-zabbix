@@ -1,7 +1,7 @@
 """Tests of the measurement loop against faked objects: every turbine of the
 configuration, the delay between cycles, surviving a failed cycle and the host of the
 server, which gets the state of the agent besides the charge of the UPS (UC1-R4,
-UC4-R6, UC5-R3, UC7-R2, UC7-R3, UC7-R4)."""
+UC4-R6, UC5-R3, UC7-R2, UC7-R3, UC7-R4, UC7-R11)."""
 
 import logging
 
@@ -10,6 +10,7 @@ import pytest
 from zabbixvms.log import log as agent_log
 from zabbixvms import metrics
 from zabbixvms.agent import (
+    AC_PRESENT_KEY,
     CHARGE_KEY,
     CYCLE_DELAY,
     TOLERATED_SEND_FAILURES,
@@ -23,7 +24,7 @@ from zabbixvms.agent import (
 )
 from zabbixvms.config import Config, ServerConfig, Turbine, UpsConfig, ZabbixConfig
 from zabbixvms.sender import SenderError, ZabbixUnreachable
-from zabbixvms.ups import IppClient, IppError, IppStatusFile
+from zabbixvms.ups import IppClient, IppError, IppStatusFile, UpsState
 
 
 class FakeCollector:
@@ -120,16 +121,17 @@ class FakeClock:
 class FakeUps:
     """Stands in for IppClient: a charge per cycle, or the error of that cycle."""
 
-    def __init__(self, charges=(87,), fail_on=()):
+    def __init__(self, charges=(87,), fail_on=(), ac_present=1):
         self.charges = list(charges)
+        self.ac_present = ac_present
         self.fail_on = set(fail_on)
         self.reads = 0
 
-    def charge(self):
+    def state(self):
         self.reads += 1
         if self.reads in self.fail_on:
             raise IppError("IPP at https://localhost:4680 cannot be reached: refused")
-        return self.charges[min(self.reads, len(self.charges)) - 1]
+        return UpsState(self.charges[min(self.reads, len(self.charges)) - 1], self.ac_present)
 
 
 def make_agent(turbines=None, collector=None, sender=None, cycles=2, ups=None,
@@ -604,9 +606,21 @@ def test_the_charge_of_the_ups_goes_to_the_host_of_the_server():
 
     agent.run()
 
-    assert sender.server_sent == [("Praha_server", {CHARGE_KEY: 87}),
-                                  ("Praha_server", {CHARGE_KEY: 64})]
+    assert sender.server_sent == [("Praha_server", {CHARGE_KEY: 87, AC_PRESENT_KEY: 1}),
+                                  ("Praha_server", {CHARGE_KEY: 64, AC_PRESENT_KEY: 1})]
     assert [name for name, _ in sender.sent] == ["TG1", "TG1"]
+
+
+def test_a_ups_without_ac_is_a_value_and_no_error_of_the_agent():
+    """UC7-R11: 0 goes to the host of the server; the reading itself went well."""
+    sender = FakeSender()
+    agent, _ = make_agent(sender=sender, ups=FakeUps(ac_present=0), server=watched_server(),
+                          cycles=1)
+
+    agent.run()
+
+    assert sender.server_sent == [("Praha_server", {CHARGE_KEY: 87, AC_PRESENT_KEY: 0})]
+    assert agent.status == OK
 
 
 def test_the_server_host_gets_the_state_every_cycle_with_the_ups_watched():
@@ -680,7 +694,7 @@ def test_the_charge_comes_back_once_ipp_does():
 
     agent.run()
 
-    assert sender.server_sent == [("Praha_server", {CHARGE_KEY: 87})]
+    assert sender.server_sent == [("Praha_server", {CHARGE_KEY: 87, AC_PRESENT_KEY: 1})]
     assert [values[STATUS_KEY] for _, values in sender.server_states] == [ERROR, OK]
     assert sender.server_states[-1][1][ERROR_KEY] == ""
 

@@ -263,6 +263,17 @@ def test_the_power_fails_below_the_macro_and_not_at_it():
     assert trigger.priority == "HIGH"
 
 
+def test_a_ups_without_ac_is_a_problem_of_average_severity():
+    """UC7-R12: 0 is a problem whatever the charge is, 1 is none."""
+    trigger = next(trigger for trigger in metrics.SERVER_TRIGGERS
+                   if trigger.key == "ups.ac_present")
+
+    assert trigger.name == "AC not present"
+    assert trigger.condition == "last({METRIC})=0"
+    assert trigger.priority == "AVERAGE"
+    assert not trigger.blocked_by
+
+
 def test_the_server_is_watched_for_silence_on_the_state_of_the_agent():
     """UC7-R4: the agent reports every cycle, so a server host that hears nothing for
     five minutes means the agent is not running."""

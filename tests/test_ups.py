@@ -1,6 +1,7 @@
 """Tests of reading the charge of the UPS from Eaton IPP against a faked IPP served
 over HTTP: the login of its web page, the session kept between cycles, the lowest
-charge over its UPS and the errors that leave the charge unknown (UC7-R2, UC7-R3).
+charge over its UPS, whether they have AC, and the errors that leave them unknown
+(UC7-R2, UC7-R3, UC7-R11).
 
 The answers of the data services are the ones IPP 1.73 gave its browser page, kept in
 tests/data/ipp. The login answers were not recorded; their shape is what the page's
@@ -26,6 +27,7 @@ from zabbixvms.ups import IppClient, IppError, encode_password
 
 DATA = Path(__file__).resolve().parent / "data" / "ipp"
 NODE_ID = "GA10R14030"
+AC_PRESENT = "UPS.PowerSummary.PresentStatus.ACPresent"
 PASSWORD = "test-password"
 
 # A self-signed certificate for CN=localhost with its key, made for these tests only,
@@ -205,17 +207,17 @@ def test_the_charge_is_the_remaining_capacity_of_the_ups(ipp):
     """UC7-R2: ups.charge is UPS.PowerSummary.RemainingCapacity."""
     ipp.node()["UPS.PowerSummary.RemainingCapacity"] = 87
 
-    assert client_of(ipp).charge() == 87
+    assert client_of(ipp).state().charge == 87
 
 
 def test_the_recorded_ups_is_fully_charged(ipp):
     """What IPP 1.73 reported for the UPS on USB when it was recorded."""
-    assert client_of(ipp).charge() == 100
+    assert client_of(ipp).state().charge == 100
 
 
 def test_the_agent_logs_in_the_way_the_page_of_ipp_does(ipp):
     """UC7-R2: a challenge first, then the login with the password hashed over it."""
-    client_of(ipp).charge()
+    client_of(ipp).state().charge
 
     actions = [action for action, _ in ipp.requests]
     assert actions[:2] == ["queryLoginChallenge", "loginUser"]
@@ -229,7 +231,7 @@ def test_the_agent_logs_in_the_way_the_page_of_ipp_does(ipp):
 
 def test_the_ups_are_found_and_read_with_the_session(ipp):
     """UC7-R2: the power sources are listed, then their data read, both in a session."""
-    client_of(ipp).charge()
+    client_of(ipp).state().charge
 
     reads = ipp.requests[2:]
     assert [(form["_service"], action) for action, form in reads] == [
@@ -243,7 +245,7 @@ def test_the_session_is_kept_between_cycles(ipp):
     client = client_of(ipp)
 
     for _ in range(3):
-        client.charge()
+        client.state().charge
 
     assert len(ipp.logins()) == 1
 
@@ -251,33 +253,33 @@ def test_the_session_is_kept_between_cycles(ipp):
 def test_a_session_ipp_turned_down_is_replaced_in_the_same_cycle(ipp):
     """UC7-R2: the agent logs in again once and still reads the charge in that cycle."""
     client = client_of(ipp)
-    client.charge()
+    client.state().charge
     ipp.expire_sessions()
     ipp.node()["UPS.PowerSummary.RemainingCapacity"] = 64
 
-    assert client.charge() == 64
+    assert client.state().charge == 64
     assert len(ipp.logins()) == 2
 
 
 def test_a_session_turned_down_with_an_http_error_is_replaced_too(ipp):
     """UC7-R2: however IPP says no to the session, one new login follows."""
     client = client_of(ipp)
-    client.charge()
+    client.state().charge
     ipp.expire_sessions()
     ipp.stale_answer = 403
 
-    assert client.charge() == 100
+    assert client.state().charge == 100
     assert len(ipp.logins()) == 2
 
 
 def test_a_read_that_fails_after_a_new_login_is_not_tried_a_third_time(ipp):
     """UC7-R3: one new login per cycle; what still fails then is reported."""
     client = client_of(ipp)
-    client.charge()
+    client.state().charge
     ipp.broken["getNodeData"] = 500
 
     with pytest.raises(IppError):
-        client.charge()
+        client.state().charge
 
     assert len(ipp.logins()) == 2
 
@@ -286,14 +288,53 @@ def test_the_lowest_charge_of_several_ups_is_reported(ipp):
     """UC7-R2: with more UPS the one that is worst off is what counts."""
     ipp.add_ups("GA10R99999", 42)
 
-    assert client_of(ipp).charge() == 42
+    assert client_of(ipp).state().charge == 42
 
 
 def test_a_power_source_that_is_not_a_ups_does_not_count(ipp):
     """UC7-R2: only nodes with UPS among their tags are UPS."""
     ipp.add_ups("PDU0001", 3, tag="DEV,PDU,PWS")
 
-    assert client_of(ipp).charge() == 100
+    assert client_of(ipp).state().charge == 100
+
+
+def test_the_recorded_ups_has_ac(ipp):
+    """UC7-R11: what IPP 1.73 reported for the UPS while it was on the mains."""
+    assert client_of(ipp).state().ac_present == 1
+
+
+def test_a_ups_without_ac_is_told(ipp):
+    """UC7-R11: ups.ac_present is ACPresent of the UPS, the charge stays what it is."""
+    ipp.node()[AC_PRESENT] = 0
+
+    assert client_of(ipp).state() == (100, 0)
+
+
+def test_one_of_several_ups_without_ac_is_enough(ipp):
+    """UC7-R11: the charge and the AC may be worst at two different UPS."""
+    ipp.add_ups("GA10R99999", 42)
+    ipp.node()[AC_PRESENT] = 0
+
+    assert client_of(ipp).state() == (42, 0)
+
+
+@pytest.mark.parametrize("value", [None, "1", True, 2])
+def test_an_ac_that_is_not_0_or_1_is_an_error(ipp, value):
+    """UC7-R11: without knowing the AC nothing is said about it."""
+    if value is None:
+        del ipp.node()[AC_PRESENT]
+    else:
+        ipp.node()[AC_PRESENT] = value
+
+    with pytest.raises(IppError, match=f"{NODE_ID}.*ACPresent"):
+        client_of(ipp).state()
+
+
+def test_the_ac_is_read_with_the_charge(ipp):
+    """UC7-R11: one read of the nodes serves both values."""
+    client_of(ipp).state()
+
+    assert [action for action, _ in ipp.requests].count("loadNodeData") == 1
 
 
 def test_an_ipp_that_is_not_there_is_an_error():
@@ -306,7 +347,7 @@ def test_an_ipp_that_is_not_there_is_an_error():
                                  password=PASSWORD), timeout=0.5)
 
     with pytest.raises(IppError, match="cannot be reached"):
-        client.charge()
+        client.state().charge
 
 
 def test_an_ipp_that_does_not_answer_in_time_is_an_error(ipp):
@@ -315,13 +356,13 @@ def test_an_ipp_that_does_not_answer_in_time_is_an_error(ipp):
     ipp.delay = 1
 
     with pytest.raises(IppError):
-        client_of(ipp, timeout=0.2).charge()
+        client_of(ipp, timeout=0.2).state().charge
 
 
 def test_a_rejected_login_is_an_error(ipp):
     """UC7-R3: a wrong password is said so, not taken for a missing UPS."""
     with pytest.raises(IppError, match="login"):
-        client_of(ipp, password="wrong").charge()
+        client_of(ipp, password="wrong").state().charge
 
 
 def test_an_answer_that_is_not_json_is_an_error(ipp):
@@ -329,7 +370,7 @@ def test_an_answer_that_is_not_json_is_an_error(ipp):
     ipp.broken["loadNodeData"] = "<html>Service Unavailable</html>"
 
     with pytest.raises(IppError, match="loadNodeData"):
-        client_of(ipp).charge()
+        client_of(ipp).state().charge
 
 
 def test_an_answer_without_the_charge_is_an_error(ipp):
@@ -337,21 +378,21 @@ def test_an_answer_without_the_charge_is_an_error(ipp):
     del ipp.node()["UPS.PowerSummary.RemainingCapacity"]
 
     with pytest.raises(IppError, match="RemainingCapacity"):
-        client_of(ipp).charge()
+        client_of(ipp).state().charge
 
 
 def test_a_charge_that_is_not_a_number_is_an_error(ipp):
     ipp.node()["UPS.PowerSummary.RemainingCapacity"] = "100"
 
     with pytest.raises(IppError, match="RemainingCapacity"):
-        client_of(ipp).charge()
+        client_of(ipp).state().charge
 
 
 def test_an_http_error_is_an_error(ipp):
     ipp.broken["getNodeData"] = 500
 
     with pytest.raises(IppError):
-        client_of(ipp).charge()
+        client_of(ipp).state().charge
 
 
 def test_an_ipp_without_a_ups_is_an_error(ipp):
@@ -359,7 +400,7 @@ def test_an_ipp_without_a_ups_is_an_error(ipp):
     ipp.node_list["data"] = []
 
     with pytest.raises(IppError, match="no UPS"):
-        client_of(ipp).charge()
+        client_of(ipp).state().charge
 
 
 def test_a_ups_ipp_lost_the_communication_with_is_an_error(ipp):
@@ -367,17 +408,17 @@ def test_a_ups_ipp_lost_the_communication_with_is_an_error(ipp):
     ipp.node()["System.CommunicationLost"] = 1
 
     with pytest.raises(IppError, match="communication"):
-        client_of(ipp).charge()
+        client_of(ipp).state().charge
 
 
 def test_a_lost_communication_keeps_the_session(ipp):
     """UC7-R2: the session is fine, it is the UPS IPP cannot reach; no new login."""
     client = client_of(ipp)
-    client.charge()
+    client.state().charge
     ipp.node()["System.CommunicationLost"] = 1
 
     with pytest.raises(IppError):
-        client.charge()
+        client.state().charge
 
     assert len(ipp.logins()) == 1
 
@@ -387,11 +428,11 @@ def test_the_charge_is_read_again_once_the_cause_is_gone(ipp):
     client = client_of(ipp)
     ipp.broken["loginUser"] = 500
     with pytest.raises(IppError):
-        client.charge()
+        client.state().charge
 
     del ipp.broken["loginUser"]
 
-    assert client.charge() == 100
+    assert client.state().charge == 100
 
 
 def test_the_certificate_of_ipp_is_not_checked():
@@ -406,11 +447,11 @@ def test_an_ipp_that_stops_answering_is_not_logged_into_again(ipp):
     """UC7-R3: when IPP does not answer, a new login would only wait the same way
     and hold up the cycle of the turbines a second time."""
     client = client_of(ipp, timeout=0.2)
-    client.charge()
+    client.state().charge
     ipp.hang = {"getNodeData", "queryLoginChallenge"}
 
     with pytest.raises(IppError, match="cannot be reached"):
-        client.charge()
+        client.state().charge
 
     assert [action for action, _ in ipp.requests[4:]] == ["getNodeData"]
 
@@ -418,21 +459,21 @@ def test_an_ipp_that_stops_answering_is_not_logged_into_again(ipp):
 def test_the_session_survives_an_ipp_that_was_away(ipp):
     """UC7-R2: once IPP answers again, the kept session is used without a new login."""
     client = client_of(ipp, timeout=0.2)
-    client.charge()
+    client.state().charge
     ipp.hang = {"getNodeData"}
     with pytest.raises(IppError):
-        client.charge()
+        client.state().charge
 
     ipp.hang = set()
 
-    assert client.charge() == 100
+    assert client.state().charge == 100
     assert len(ipp.logins()) == 1
 
 
 def test_the_session_goes_in_a_cookie_as_well(ipp):
     """UC7-R2: IPP 1.73 on the server closed the connection of every data request
     that carried the session only in the form."""
-    client_of(ipp).charge()
+    client_of(ipp).state().charge
 
     reads = [form for action, form in ipp.requests
              if action in ("getNodeData", "loadNodeData")]
@@ -443,7 +484,7 @@ def test_the_session_goes_in_a_cookie_as_well(ipp):
 
 def test_the_login_goes_without_a_cookie(ipp):
     """UC7-R2: the login is what gives the session; it worked on the server without."""
-    client_of(ipp).charge()
+    client_of(ipp).state().charge
 
     logins = [form for action, form in ipp.requests
               if action in ("queryLoginChallenge", "loginUser")]
@@ -454,22 +495,22 @@ def test_a_request_ipp_closes_unanswered_on_a_kept_session_logs_in_again(ipp):
     """UC7-R2: a closed connection after the request got there is IPP turning down the
     session, not an IPP that is away, so one new login follows in the same cycle."""
     client = client_of(ipp)
-    client.charge()
+    client.state().charge
     ipp.expire_sessions()
     assert ipp.stale_answer is DROP
 
-    assert client.charge() == 100
+    assert client.state().charge == 100
     assert len(ipp.logins()) == 2
 
 
 def test_a_session_turned_down_with_an_empty_answer_is_replaced_too(ipp):
     """UC7-R2: however else IPP says no to the session, one new login follows."""
     client = client_of(ipp)
-    client.charge()
+    client.state().charge
     ipp.expire_sessions()
     ipp.stale_answer = {"data": [], "nodeData": {}}
 
-    assert client.charge() == 100
+    assert client.state().charge == 100
     assert len(ipp.logins()) == 2
 
 
@@ -478,7 +519,7 @@ def test_a_request_ipp_closes_unanswered_says_so(ipp):
     ipp.broken["loadNodeData"] = DROP
 
     with pytest.raises(IppError, match="closed the connection without answering loadNodeData"):
-        client_of(ipp).charge()
+        client_of(ipp).state().charge
 
 
 def test_a_proxy_of_the_system_is_not_used(ipp, monkeypatch):
@@ -492,14 +533,14 @@ def test_a_proxy_of_the_system_is_not_used(ipp, monkeypatch):
     monkeypatch.delenv("no_proxy", raising=False)
     monkeypatch.delenv("NO_PROXY", raising=False)
 
-    assert client_of(ipp, timeout=0.5).charge() == 100
+    assert client_of(ipp, timeout=0.5).state().charge == 100
 
 
 def test_the_charge_is_read_over_tls_behind_a_self_signed_certificate(ipp_over_tls):
     """UC7-R2: IPP serves HTTPS with a certificate of its own, which is not checked."""
     assert ipp_over_tls.url.startswith("https://")
 
-    assert client_of(ipp_over_tls).charge() == 100
+    assert client_of(ipp_over_tls).state().charge == 100
 
 
 def on_localhost(ipp):
@@ -532,7 +573,7 @@ def test_localhost_is_reached_over_ipv4_without_a_wait(ipp):
     client = IppClient(UpsConfig(enabled=True, url=on_localhost(ipp), password=PASSWORD))
 
     started = time.monotonic()
-    assert client.charge() == 100
+    assert client.state().charge == 100
 
     assert time.monotonic() - started < 1
 
@@ -543,6 +584,6 @@ def test_localhost_is_reached_over_ipv4_with_tls_too(ipp_over_tls):
                                  password=PASSWORD))
 
     started = time.monotonic()
-    assert client.charge() == 100
+    assert client.state().charge == 100
 
     assert time.monotonic() - started < 1

@@ -166,6 +166,18 @@ zabbix_export:
         expression: last(/VMS zabbix agent server/ups.charge)<{$VMS.UPS.CHARGE.MIN}
         name: 'Chyba napájení: {ITEM.VALUE}'
         priority: HIGH
+    - uuid: 8a70687986a741faaefd82c2e519557c
+      name: Napájecí napětí UPS
+      type: TRAP
+      key: ups.ac_present
+      value_type: UNSIGNED
+      description: 'Přítomnost napájecího napětí na vstupu UPS podle IPP: 1 = napětí je, 0 = napětí chybí
+        a UPS běží z baterie; při více UPS 0, jakmile chybí u jedné'
+      triggers:
+      - uuid: a79a2a142293450a91206450e32188b8
+        expression: last(/VMS zabbix agent server/ups.ac_present)=0
+        name: AC not present
+        priority: AVERAGE
     - uuid: 5761a77d77924fd6a8ed5a11f13a1994
       name: Stav agenta
       type: TRAP

@@ -25,7 +25,7 @@ src/zabbixvms/
     metrics.py           Metric, ValueType, METRICS, Trigger, TRIGGERS – katalogy turbín
                          a SERVER_METRICS, SERVER_TRIGGERS, SERVER_MACROS – katalogy serveru
     collector.py         Collector – čte BVMS a počítá hodnoty metrik
-    ups.py               IppClient, IppStatusFile – čte nabití UPS z Eaton IPP
+    ups.py               IppClient, IppStatusFile – čte nabití a napájecí napětí UPS z Eaton IPP
     sender.py            TrapperSender – odesílá hodnoty do Zabbixu
     agent.py             Agent – cyklus sběr → odeslání → prodleva
     service.py           ZabbixVmsService – služba Windows a její registrace
@@ -43,11 +43,11 @@ src/zabbixvms/
 | --- | --- | --- |
 | `config.py` | načtení a uložení konfigurace, cesta do `ProgramData`, nasazení výchozí konfigurace z balíčku, kontrola rozsahů a prefixů surových dat, skupina `server` s přístupem k IPP, tabulka a okno trendových dat a jejich signály u turbíny, doplnění položek z novějších verzí v paměti i do souboru | UC2-R1 až UC2-R10, UC6-R1, UC7-R1, UC8-R1, UC8-R2 |
 | `log.py` | logovací soubor vedle konfigurace, rotace, souběžný zápis služby i tray aplikace, zápis do Event Logu | UC5-R1, UC5-R2 |
-| `metrics.py` | definice metrik: klíč, název, typ hodnoty, jednotka, popis; definice triggerů: název, klíč metriky, podmínka, priorita; zvlášť pro hosty turbín a pro host serveru | UC3-R1, UC3-R2, UC5-R4, UC7-R5 |
+| `metrics.py` | definice metrik: klíč, název, typ hodnoty, jednotka, popis; definice triggerů: název, klíč metriky, podmínka, priorita; zvlášť pro hosty turbín a pro host serveru | UC3-R1, UC3-R2, UC5-R4, UC7-R5, UC7-R12 |
 | `collector.py` | čtení řádku informační tabulky, počtů řádků bufferů, tabulek surových dat a okna trendových dat, výpočet hodnot | UC4-R1 až UC4-R5, UC4-R7, UC4-R8, UC6-R2 až UC6-R5, UC8-R3, UC8-R4 |
-| `ups.py` | přihlášení k Eaton IPP 1.x, držení session, čtení `status.json` IPP 2.0, nejnižší nabití přes UPS, chyby čtení | UC7-R2, UC7-R3, UC7-R8, UC7-R9 |
+| `ups.py` | přihlášení k Eaton IPP 1.x, držení session, čtení `status.json` IPP 2.0, nejnižší nabití a přítomnost napájecího napětí přes UPS, chyby čtení | UC7-R2, UC7-R3, UC7-R8, UC7-R9, UC7-R11 |
 | `sender.py` | odeslání hodnot trapperem pod hostem `<location>_<turbína>` nebo pod hostem serveru, kontrola odmítnutých hodnot | UC2-R2, UC2-R5, UC7-R2 |
-| `agent.py` | cyklus přes turbíny a server, jeden společný stav agenta odesílaný na host serveru, prodleva mezi cykly, pokračování po chybě cyklu | UC1-R4, UC4-R6, UC5-R3, UC7-R3, UC7-R4 |
+| `agent.py` | cyklus přes turbíny a server, jeden společný stav agenta odesílaný na host serveru, prodleva mezi cykly, pokračování po chybě cyklu | UC1-R4, UC4-R6, UC5-R3, UC7-R3, UC7-R4, UC7-R11 |
 | `service.py` | registrace a odregistrace služby, automatický start, oprávnění k ovládání, příkaz `complete-config` pro aktualizaci | UC1-R2, UC1-R3, UC1-R7, UC2-R10 |
 | `servicecontrol.py` | zjištění stavu služby a její spuštění, zastavení a restart | UC1-R5, UC1-R6 |
 | `tray.py` | ikona podle stavu služby, kontextové menu včetně otevření datové složky | UC1-R5, UC1-R6, UC1-R8, UC2-R8 |
@@ -224,8 +224,17 @@ Soubor se čte v každém cyklu znovu. Klíč `time` je čas zápisu v milisekun
 Soubor starší než 5 minut je chyba, protože IPP, který přestal běžet, nechá na disku poslední
 nabití a bez té kontroly by se dál hlásilo jako aktuální. Za UPS se považuje zařízení
 v `devices`, které má klíč začínající `UPS.`, protože tagy jako u IPP 1.x soubor nemá.
-Nečitelný JSON se po půl sekundě čte ještě jednou, protože čtení se může potkat se zápisem
-IPP. Chybějící soubor se znovu nečte.
+Odepřený přístup i nečitelný JSON se po půl sekundě čtou ještě jednou, protože čtení se může
+potkat se zápisem IPP: Windows pak soubor buď nevydá (`Permission denied`), nebo z něj vydá
+jen část. Chybějící soubor se znovu nečte.
+
+### Napájecí napětí se čte spolu s nabitím
+
+Obě verze IPP hlásí přítomnost napájecího napětí pod stejným klíčem
+`UPS.PowerSummary.PresentStatus.ACPresent` ve stejné odpovědi jako nabití. `state()` obou tříd
+proto vrací `UpsState` s oběma hodnotami z jednoho čtení. U více UPS se bere nejhorší hodnota
+každé z nich zvlášť. Když jedna z hodnot chybí, je to chyba celého čtení a neposílá se žádná,
+takže se nestane, že by výpadek napájení zůstal bez povšimnutí.
 
 ### Turbíny a server jsou dvě nezávislé části cyklu
 

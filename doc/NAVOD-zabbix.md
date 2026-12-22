@@ -266,15 +266,16 @@ se do tabulky rychleji, okno zvětšete. Hodnotu stáří pak čtěte jako „ne
 Dotaz počítá s tím, že `Id` je primární klíč tabulky. Lokální pracovní kopie `dukovany_local`
 ho mít nemusí, pak je dotaz na ní pomalý; `ALTER TABLE dukovany_local ADD PRIMARY KEY (Id)`.
 
-## 7. Host serveru: stav agenta a nabití UPS
+## 7. Host serveru: stav agenta a napájení z UPS
 
-Na host serveru posílá agent **stav agenta** a nabití baterie UPS. Stav agenta (*Stav
+Na host serveru posílá agent **stav agenta**, nabití baterie UPS a přítomnost jejího
+napájecího napětí. Stav agenta (*Stav
 agenta* a *Poslední chyba agenta*) popisuje celý cyklus měření, tedy čtení z databáze
 i z IPP, a na hosty turbín se neposílá. Host serveru je proto potřeba na každé instalaci,
 i když se UPS nesleduje. Na host přibudou později i další metriky společné celému
 serveru. Kapitola se dělá jednou za server.
 
-Nabití baterie UPS čte agent z Eaton Intelligent Power Protector (IPP), který na serveru
+Nabití i napájecí napětí UPS čte agent z Eaton Intelligent Power Protector (IPP), který na serveru
 UPS spravuje. Na způsobu připojení UPS k IPP nezáleží, USB i síť se čtou stejně.
 
 ### 7.1 Nastavit skupinu `server` v konfiguraci agenta
@@ -348,8 +349,19 @@ Nabití rovné mezi problém ještě nehlásí. Jinou mez nastavíte u hostu ser
 v kapitole 4.
 
 Když agent nabití z IPP nezjistí, například protože IPP neběží, odmítne přihlášení,
-přestal zapisovat `status.json` nebo ztratil spojení s UPS, nabití v tom cyklu neposílá a hlásí chybu agenta. Co jednotlivé
-texty znamenají, popisuje [přehled chyb agenta](CHYBY-agenta.md).
+přestal zapisovat `status.json` nebo ztratil spojení s UPS, nabití ani napájecí
+napětí v tom cyklu neposílá a hlásí chybu agenta. Co jednotlivé texty znamenají, popisuje [přehled chyb agenta](CHYBY-agenta.md).
+
+### 7.4 Výpadek napájecího napětí
+
+Položka *Napájecí napětí UPS* (`ups.ac_present`) je 1, když má UPS napětí na vstupu, a 0,
+když chybí a UPS běží z baterie. Při 0 přejde trigger *AC not present* s prioritou Average do
+problémového stavu a skončí, jakmile se napětí vrátí. Při více UPS stačí výpadek u jedné.
+Na nabití nezávisí: ozve se hned při výpadku, *Chyba napájení* až když baterie klesne pod mez.
+
+Položka přibyla ve verzi 0.7.0. Šablonu proto naimportujte podle kapitoly 2 ještě **před**
+aktualizací agenta. V opačném pořadí Zabbix neznámou položku odmítne a agent do importu hlásí
+chybu `Zabbix rejected 1 of 2 values`.
 
 ## 8. Částečný monitoring Windows stroje
 
